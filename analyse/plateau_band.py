@@ -67,8 +67,9 @@ EVAL_RANGE: tuple[str | None, str | None] = (None, None)   # Auswertungszeitraum
 EXIT_RANGE = (-2.0, 0.0)             # Ausstieg (Prozent der SMA, negativ = Ausstieg schon ÜBER der SMA)
 ENTRY_RANGE = (0.0, 2.5)             # Einstieg (Prozent der SMA über der SMA)
 STEP = 0.1
-MARK_CELLS = ((-1.0, 1.0), (-1.0, 1.5), (-0.8, 0.8), (-0.5, 1.0))   # in den Grafiken markiert (nur gültige)
-FOCUS_CELL = (-0.7, 2.0)             # Kandidat (Stern)
+MARK_CELLS: tuple[tuple[float, float], ...] = ()   # zusätzlich markierte Zellen (Kreise), z. B. ((-1.0, 1.0),)
+FOCUS_CELL = (-0.7, 2.0)             # gewähltes Band (Stern)
+FOCUS_LABEL = "gewähltes Band"        # Beschriftung des Sterns im Titel
 DROP_BEST = 1                        # so viele beste Jahre werden in Kriterium a) gestrichen
 YEAR_TOL_PP = 0.1                    # ab diesem Jahresbeitrag (Prozentpunkte) gilt ein Jahr als abweichend
 BOOTSTRAP_N = 5000
@@ -264,7 +265,8 @@ def main() -> None:
     lim = np.nanmax(np.abs(g1)) or 1.0
     fig, ax = plt.subplots(figsize=(10, 7))
     heat(ax, xs, ys, g1, f"Plateau: CAGR-Differenz zum Standard ohne Band\n({desc})\n"
-         "Quadrat = Standard 0/0, Stern = Kandidat, Kreise = Nachbarn, schwarze Linie = Nulllinie,\n"
+         f"Quadrat = Standard 0/0, Stern = {FOCUS_LABEL}{', Kreise = markierte Zellen' if MARK_CELLS else ''}, "
+         "schwarze Linie = Nulllinie,\n"
          "gestrichelt = eine einzelne Schwelle (Ausstieg = -Einstieg), grau = ungültig (überkreuzt)",
          "RdYlGn", -lim, lim, "", "Prozentpunkte p. a.", zero_contour=0.0)
     fig.tight_layout()
