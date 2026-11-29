@@ -257,62 +257,94 @@ Bei `18MF.DE` liegt der reale ETF meist über dem Modell: Die 1,20 % enthalten a
 S&P 500 und sind auf SPY-Basis eher konservativ. Vor 2011 gibt es keine Kalibrierung; dort gelten dieselben Parameter
 als Annahme.
 
-### Band um die SMA
+### Wahl des Bandes
 
-Erste Bandtests sahen nach einem schmalen Grat aus und wurden verworfen. Eine systematische Prüfung über ein Raster aus
-Ausstiegs- und Einstiegsschwelle (`analyse/plateau_band.py`, je Zelle ein vollständiger Backtest) zeigte dann ein
-breites Plateau.
+**Bestimmt auf der reinen SMA-Strategie.** Ob ein Band hilft, zeigt sich nur dort, wo das SMA-Signal etwas entscheidet.
+Im Hybrid ist das selten: Solange TIP auf RISK steht, spielt das SMA-Signal keine Rolle. Band und kein Band
+unterscheiden sich im Hybrid deshalb nur in rund einem Dutzend Situationen (6 von 22 Jahren). Jede davon verschiebt das
+Ergebnis sprunghaft, und schon ein einzelnes Ereignis kann eine Schwelle wie eine Kante aussehen lassen. Gewählt wurde
+das Band daher auf der reinen SMA-Strategie: 1993–2026, 2x mit Hebel in USD (so reicht das Modell bis 1993 zurück),
+ohne Steuern. Dort gibt es 77 Ereignisse in 27 abweichenden Jahren. Der Hybrid dient danach als Gegenprobe.
 
-![Plateau: CAGR-Differenz zum Standard ohne Band für alle Kombinationen aus Ausstieg und Einstieg](docs/img/band_plateau.png)
+Erste Bandtests sahen nach einem schmalen Grat aus und wurden verworfen. Ein Raster aus Ausstiegs- und
+Einstiegsschwelle (`analyse/plateau_band.py`, je Zelle ein vollständiger Backtest) zeigte dann ein breites Plateau.
 
-SMA-TIP, 2x, nach Steuern, 2004–2026. Jede Zelle zeigt den CAGR-Unterschied einer Bandkombination zum Standard ohne
-Band (Quadrat oben links, 21,8 %). Der Stern ist das gewählte Band −0,7/+2,0.
+![Plateau der reinen SMA-Strategie: CAGR-Differenz zum Standard ohne Band für alle Kombinationen aus Ausstieg und Einstieg](docs/img/band_plateau.png)
 
-- **Breite statt Spitze:** 95 % aller Kombinationen schlagen den Standard, im Schnitt um +0,7 PP. Das gewählte Band
-  liegt mitten in der besten Region (+1,3 PP, Wechsel 45 → 43, Max. Drawdown unverändert).
-- **Nicht von einem Jahr abhängig:** Die Stabilitätskarten unten zerlegen den Vorteil in Jahresbeiträge. Für −0,7/+2,0
-  bleibt er auch ohne das beste Jahr positiv (+0,6 PP pro übrigem Jahr), 99 % der Bootstrap-Ziehungen über die Jahre
-  zeigen einen Vorteil, und in 5 von 6 abweichenden Jahren lag das Band vorn.
-- **Außerhalb der Stichprobe:** Der Wert −0,7/+2,0 war vorab festgelegt und wurde in der reinen SMA-Strategie für
-  1993–2004 geprüft, einem Zeitraum, den kein vorheriger Test gesehen hatte. Er hat bestanden, allerdings nur knapp
-  (+0,7 PP CAGR, ohne das beste Jahr etwa 0). Über den ganzen Zeitraum 1993–2026 (reine SMA, Hebel in USD, ohne
-  Steuern) bringt er +1,8 PP bei kleinerem Drawdown (−38 % statt −41 %).
-- **Unabhängig von den Steuern:** Das Plateau liegt mit und ohne Steuern an derselben Stelle.
+Reine SMA-Strategie, 2x in USD, ohne Steuern, 1993–2026. Jede Zelle zeigt den CAGR-Unterschied einer Bandkombination
+zum Standard ohne Band (Quadrat oben links, 13,0 %). Der Stern ist das gewählte Band −0,7/+2,0.
 
-![Stabilität des Band-Vorteils: Vorsprung ohne das beste Jahr, Bootstrap, Trefferquote](docs/img/band_stabilitaet.png)
+- **Breite statt Spitze:** 89 % aller Kombinationen schlagen den Standard, im Schnitt um +0,6 PP. Das gewählte Band
+  liegt im stärksten Bereich: +1,85 PP, Max. Drawdown −38 % statt −41 %, 125 statt 169 Wechsel.
+- **Nicht von einem Jahr abhängig:** Ohne das beste Jahr (2011) bleiben +1,25 PP pro übrigem Jahr, 97 % der
+  Bootstrap-Ziehungen über die Jahre zeigen einen Vorteil, und in 18 von 27 abweichenden Jahren lag das Band vorn.
+- **Außerhalb der Stichprobe:** Der Wert −0,7/+2,0 war vorab festgelegt und wurde für 1993–2004 geprüft, einen
+  Zeitraum, den kein vorheriger Test gesehen hatte. Er hat bestanden, allerdings nur knapp (+0,7 PP CAGR, ohne das beste
+  Jahr etwa 0). Bis 2003 brachte das Band kaum etwas; der Vorteil entstand vor allem 2004–2013.
+- **Unabhängig von den Steuern:** Mit Steuern liegt das Plateau an derselben Stelle (−0,7/+2,0: +1,6 PP).
 
-**Bestätigung beim Wiedereinstieg (b=2) bleibt nötig.** Mit Band lag im Hybrid zunächst b=1 knapp vorn (23,3 % gegen
-23,1 %). Das hing aber an einem einzigen Tag (22./23. Oktober 2015). In der langen reinen SMA-Strategie 1993–2026
-(rund 130 bis 170 Wechsel, ohne Wechselkurs) liegt b=2 in 254 von 336 Bandkombinationen vorn, im Plateau-Bereich in
-95 % der Zellen (im Schnitt +0,5 PP), mit kleinerem Drawdown und weniger Wechseln.
+![Stabilität des Band-Vorteils über die Jahre: Vorsprung ohne das beste Jahr, Bootstrap, Trefferquote](docs/img/band_stabilitaet.png)
 
-**Prüfung je Ereignis.** Die Jahreszerlegung ist grob, und benachbarte Zellen des Plateaus sind keine unabhängigen
-Belege. `analyse/ereignisse_band.py` zerlegt den Vorteil deshalb in einzelne Ereignisse: jede Phase, in der Band und
-Referenz verschieden positioniert sind. Gerechnet wird die reine SMA-Strategie 1993–2026 (2x in USD) ohne Steuern. Dann
-addieren sich die täglichen Log-Renditedifferenzen exakt, und der Zinseszins kann einzelne Phasen nicht aufblähen.
+**Prüfung je Ereignis.** Jahreszerlegungen sind grob, und benachbarte Zellen sind keine unabhängigen Belege.
+`analyse/ereignisse_band.py` zerlegt den Vorteil deshalb in einzelne Ereignisse: jede Phase, in der Band und Referenz
+verschieden positioniert sind. Ohne Steuern addieren sich die täglichen Log-Renditedifferenzen exakt, und der Zinseszins
+kann einzelne Phasen nicht aufblähen. Dazu gehört ein Vorzeichentest: Wäre das Band nutzlos, wäre jedes Ereignis ein
+Münzwurf; p ist die Wahrscheinlichkeit, mindestens so viele positive Ereignisse durch Zufall zu erhalten.
+
+![Ereignis-Stabilität: Anteil positiver Ereignisse, Vorsprung ohne die 3 besten, Vorzeichentest](docs/img/band_ereignis_raster.png)
+
+Gleiche Rechnung, Raster mit Schritt 0,05. Gepunktet ist der Plateau-Bereich (Ausstieg −0,4 bis −1,1, Einstieg +1,5
+bis +2,4).
+
+- **Viele Ereignisse, überwiegend positiv:** Für −0,7/+2,0 sind es 77 Ereignisse, davon 51 positiv (66 %,
+  p = 0,003). Ohne die 3 besten Ereignisse bleiben +0,9 von +1,6 log-PP pro Jahr. Früherer Ausstieg und späterer
+  Einstieg tragen beide bei.
+- **Das Plateau ist kein zusätzlicher Beleg:** Alle 285 Zellen des Plateau-Bereichs teilen sich nur 82 Ereignisse, und
+  die großen gehen fast überall gleich aus. Die Stichprobe sind also rund 80 Ereignisse, nicht Hunderte Zellen. Im
+  Bereich bleibt der Vorteil in 93 % der Zellen auch ohne die 3 besten Ereignisse positiv; der Vorzeichentest ist in
+  69 % der Zellen signifikant.
 
 ![Band-Vorsprung über die Zeit und Beitrag je Ereignis, Fokus −0,7/+2,0 und Spanne des Plateau-Bereichs](docs/img/band_ereignisse.png)
 
-- **Viele Ereignisse, überwiegend positiv:** Für −0,7/+2,0 sind es 76 Ereignisse, davon 50 positiv (66 %). Bei einem
-  Münzwurf wäre das sehr unwahrscheinlich (Vorzeichentest p = 0,004). Ohne die 3 besten Ereignisse bleiben +0,9 von
-  +1,6 log-PP pro Jahr. Früherer Ausstieg und späterer Einstieg tragen beide bei.
-- **Die Höhe ist konzentriert:** Die besten 3 Ereignisse machen 44 % des Vorteils aus, die besten 5 rund zwei Drittel
-  (Herbst 2011, Oktober 2018, Juni 2008, August 2015, November 2026). Bis 2003 brachte das Band nichts; der Vorteil
-  entstand vor allem 2004–2013.
-- **Das Plateau ist kein zusätzlicher Beleg:** Alle 285 Zellen des Plateau-Bereichs (Ausstieg −0,4 bis −1,1, Einstieg
-  +1,5 bis +2,4) teilen sich nur 81 Ereignisse, und die großen davon gehen fast überall gleich aus. Die Stichprobe sind
-  also rund 75 Ereignisse, nicht Hunderte Zellen. Im Bereich bleibt der Vorteil in 92 % der Zellen auch ohne die
-  3 besten Ereignisse positiv; der Vorzeichentest ist in 66 % der Zellen signifikant.
-- **Feineres Raster, gleiche Wahl:** Auch mit Schritt 0,05 liegt −0,7/+2,0 im stärksten Bereich und nicht am Rand.
-  Ein Ausstieg tiefer als etwa −1,1 wird schwächer, ein Ausstieg genau an der SMA trägt kaum. Ein „besseres“ Feld aus
-  dem feinen Raster zu wählen, hieße auf denselben Daten nachzuoptimieren; der Wert bleibt deshalb unverändert.
+- **Die Höhe ist konzentriert:** Die besten 3 Ereignisse machen 43 % des Vorteils aus, die besten 5 rund zwei Drittel
+  (August und September 2011, Oktober 2018, August 2015, Juni 2008).
 
-Die Richtung des Effekts ist damit belastbar, seine Höhe nicht: Im Hybrid wirkt das SMA-Signal nur, wenn TIP schon
-defensiv ist, die Zahl der Ereignisse ist dort noch kleiner.
+**Lage innerhalb des Plateaus** (Schritt 0,05, über ±0,2 geglättet, damit einzelne Ereignisse nicht den Ausschlag
+geben):
 
-**Erwartung:** Realistisch ist der Durchschnitt des Plateaus, im Hybrid etwa +0,5 bis +1 PP CAGR, nicht der Bestwert.
-In Zeiträumen wie 1993–2004 kann davon wenig übrig bleiben. Benachbarte Schwellen unterscheiden sich zufällig um einige
-Zehntel, die genaue Lage innerhalb des Plateaus ist daher nicht wichtig.
+| Ausstieg (Einstieg +2,0) | −0,5 | −0,6 | **−0,7** | −0,8 | −0,9 | −1,0 |
+|---|---|---|---|---|---|---|
+| Vorsprung geglättet (PP) | +1,41 | +1,56 | **+1,55** | +1,42 | +1,30 | +1,07 |
+| Vorzeichentest p | 0,001 | 0,004 | **0,003** | 0,011 | 0,027 | 0,073 |
+
+| Einstieg (Ausstieg −0,7) | +1,5 | +1,7 | +1,9 | **+2,0** | +2,1 | +2,3 | +2,5 |
+|---|---|---|---|---|---|---|---|
+| Vorsprung geglättet (PP) | +1,06 | +1,33 | +1,50 | **+1,55** | +1,58 | +1,43 | +1,34 |
+| Vorzeichentest p | 0,017 | 0,007 | 0,006 | **0,003** | 0,006 | 0,020 | 0,070 |
+
+Der Ausstieg hat seine Mitte bei −0,6 bis −0,7; tiefer wird der Vorteil schwächer und weniger belastbar. Der Einstieg
+liegt auf einem breiten Rücken von etwa +1,9 bis +2,2, über +2,3 wird es schwächer (eine erweiterte Suche bis +5
+bestätigt das). Ein „besseres“ Feld aus dem feinen Raster zu wählen, hieße auf denselben Daten nachzuoptimieren; die
+Werte bleiben deshalb −0,7/+2,0.
+
+**Gegenprobe im Hybrid.** Im gehandelten SMA-TIP (2x, nach Steuern, 2004–2026) bringt das Band +1,3 PP (23,0 % statt
+21,8 %), bei 43 statt 47 Wechseln und unverändertem Drawdown; 95 % aller Kombinationen liegen vor dem Standard.
+
+![Gegenprobe im Hybrid SMA-TIP: CAGR-Differenz zum Standard ohne Band, nach Steuern](docs/img/band_hybrid.png)
+
+Die Karte zerfällt in Blöcke, weil im Hybrid nur wenige Ereignisse zählen. Zwischen Ausstieg −0,6 und −0,7 liegt eine
+Stufe von rund 0,5 PP, die ein einziges Ereignis auslöst (der Kurs lag einmal zwischen SMA × 1,006 und SMA × 1,007).
+Darunter ist die Karte bis −1,1 flach. Sich danach zu richten (etwa −0,9), hieße auf dieses eine Ereignis zu
+optimieren; in der langen Historie wäre −0,9 schwächer. Beim Einstieg ist die Karte von +1,9 bis +2,4 flach, +2,0
+liegt also auf dem Höchstwert.
+
+**Bestätigung beim Wiedereinstieg (b=2) bleibt nötig.** Mit Band lag im Hybrid zunächst b=1 knapp vorn (23,3 % gegen
+23,1 %). Das hing aber an einem einzigen Tag (22./23. Oktober 2015). In der reinen SMA-Strategie 1993–2026 (rund 130 bis
+170 Wechsel) liegt b=2 in 254 von 336 Bandkombinationen vorn, im Plateau-Bereich in 95 % der Zellen (im Schnitt
++0,5 PP), mit kleinerem Drawdown und weniger Wechseln.
+
+**Erwartung:** Die Richtung des Effekts ist belastbar, seine Höhe nicht. Realistisch ist der Durchschnitt des Plateaus,
+im Hybrid etwa +0,5 bis +1 PP CAGR, nicht der Bestwert. In Zeiträumen wie 1993–2004 kann davon wenig übrig bleiben.
 
 ### Übrige Parameter
 
@@ -328,7 +360,7 @@ und bleibt der Standard. Gefundene Vorteile hingen jeweils an wenigen Episoden (
 
 - Die Ergebnisse hängen an wenigen Krisen; rund 22 Tagesgeld-Phasen in 22 Jahren sind eine kleine Stichprobe.
 - Auch der Vorteil des SMA-Bandes ist zu etwa der Hälfte von 3 bis 5 Ereignissen getragen (siehe
-  [Prüfung je Ereignis](#band-um-die-sma)); benachbarte Parameter teilen dieselben Ereignisse.
+  [Wahl des Bandes](#wahl-des-bandes)); benachbarte Parameter teilen dieselben Ereignisse.
 - Die Signale tragen im Hybrid nachweislich zum Ergebnis bei (Zeitverschiebungs-Test), der Standard liegt aber nahe an
   einem Parametergipfel. Die Erwartungen für die Zukunft sollten vorsichtiger sein als die Historie.
 - Das Modell ist synthetisch; echte ETFs können durch Indexlücke, Swap-Kosten und Ausführungszeitpunkt abweichen.
@@ -360,10 +392,11 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 | `lib/band.py` | SMA-Rohsignal mit Band, eine gemeinsame Umsetzung für Live-Signal und Backtest. |
 | `lib/pfade.py` | Zentrale Ordner (`daten/`, `ergebnisse/`), unabhängig vom Startverzeichnis; übernimmt einen alten Cache-Ordner `yf_data/` einmalig nach `daten/`. |
 | `lib/yf_data.py` | Kursdaten-Logik für alle Skripte: Abruf über yfinance mit Konsens-Abfrage, Kalender-Vollständigkeitsprüfung, Lückenfüllung aus zuvor bekannten Werten (`daten/`) und Korrektur von Kurssprüngen. Kein Kurs-Cache, damit rückwirkende Korrekturen von Yahoo ankommen. |
-| `lib/fred_data.py` | Zinsreihen-Logik (FRED, `ECBDFR` und `DFF`): Abruf mit Wiederholungen, Formatprüfung vor dem Speichern, Cache in `daten/` mit Altersangabe bei Ausfall. |
+| `lib/fred_data.py` | Zinsreihen-Logik (FRED, `ECBDFR` und `DFF`): Abruf über mehrere Wege (verschiedene Kopfzeilen, notfalls das Programm curl), weil FRED hinter einem Bot-Schutz liegt, mit Wiederholungen, Formatprüfung vor dem Speichern, Cache in `daten/` mit Altersangabe bei Ausfall. |
 | `lib/ntfy_push.py` | Liest die Ausgabe von `canary.py` und schickt eine kurze Push-Nachricht über [ntfy](https://ntfy.sh): „RISK: <Ticker>“ oder „DEFENSIVE: Tagesgeld“. Ein Regimewechsel erhöht die Priorität. Läuft im Workflow. |
 | `analyse/kalibrierung_hebel.py` | **Kalibrierung** des synthetischen Hebel-Modells: schätzt aus echten ETFs (18MF.DE, DBPG.DE, SXR8.DE, SXR4.DE) gegen SPY die fixen Kosten, die Zinsdurchleitung, die Hebelwährung und den Xetra-Zeitversatz (FRED-Zinsen, Newey-West-Regression). Liefert die Kostenparameter für `backtest.py`; Ausgabe unter `ergebnisse/kalibrierung/`. |
 | `analyse/plateau_band.py` | Raster über Ausstiegs- und Einstiegsschwelle des Bandes mit Plateau- und Stabilitätskarten (Vorsprung ohne bestes Jahr, Bootstrap, Trefferquote); Hybrid oder reine SMA, Modell wie `backtest.py` oder USD ab 1993, mit oder ohne Steuern. Ausgabe unter `ergebnisse/plateau_band/`. |
+| `analyse/readme_grafiken.py` | Erzeugt die Band-Grafiken dieser README neu: ruft `plateau_band.py` (reine SMA ohne Steuern und Hybrid mit Steuern) und `ereignisse_band.py` nacheinander auf und legt die Bilder unter `docs/img/` ab. Nennt am Ende die Ergebnistexte zum Abgleich der Zahlen. |
 | `analyse/ereignisse_band.py` | Zerlegt den Band-Vorteil der reinen SMA-Strategie (ohne Steuern, exakt additiv in Log-Renditen) in einzelne Ereignisse: Zahl, Anteil positiver Ereignisse, Vorzeichentest, Vorsprung ohne die besten Ereignisse; dazu die gemeinsamen Ereignisse im Plateau-Bereich. Raster wie `plateau_band.py` (Standard Schritt 0,05). Ausgabe unter `ergebnisse/ereignisse_band/`. |
 | `.github/workflows/canary.yml` | GitHub-Actions-Workflow: installiert Pakete, führt `canary.py` aus, sendet den Push (`lib/ntfy_push.py`) und meldet Fehler. Wird extern gestartet (siehe Einrichtung). |
 | `requirements.txt` | Festgelegte Paketversionen. `yfinance` ist bewusst nur nach unten begrenzt, weil Yahoo seine Schnittstelle regelmäßig ändert. Python 3.11 oder neuer (für `strategie.toml`). |
