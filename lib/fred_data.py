@@ -6,8 +6,10 @@ Dieses Modul bündelt Abruf, Prüfung und Zwischenspeicherung der FRED-Zinsreihe
 Stelle, wie yf_data.py es für die Kurse tut. Fehlerbehandlung und Meldungen gelten damit für alle Skripte.
 
 Ablauf von load_fred_rate(series_id):
-  1. Abruf der CSV (https://fred.stlouisfed.org/graph/fredgraph.csv?id=<ID>), bis zu ATTEMPTS Versuche mit
-     Wartezeit dazwischen und TIMEOUT_S Sekunden je Versuch. Jeder Fehlversuch wird mit Dauer und Ursache gemeldet.
+  1. Abruf der CSV (https://fred.stlouisfed.org/graph/fredgraph.csv?id=<ID>) über mehrere Wege nacheinander (siehe
+     FETCH_WAYS und unten "Warum mehrere Wege"), bis zu ROUNDS Durchgänge mit Wartezeit dazwischen und TIMEOUT_S
+     Sekunden je Versuch. Jeder Fehlversuch wird mit Weg, Dauer und Ursache gemeldet. Ein Weg, der in diesem Lauf
+     funktioniert hat, wird für die nächsten Reihen zuerst versucht; ein Weg, der nicht geantwortet hat, zuletzt.
   2. Format-Prüfung der Antwort VOR dem Speichern: Eine Fehlerseite (HTML, Sperre, leere Antwort) wird erkannt und
      gelangt nie in den Cache. Zusätzlich darf die neue Reihe nicht kürzer sein als der vorhandene Cache
      (abgeschnittene Antwort) - sonst gilt der Abruf als fehlgeschlagen und der Cache bleibt unangetastet.
@@ -22,18 +24,22 @@ Ablauf von load_fred_rate(series_id):
   Mit dem Parameter needed_from sagt der Aufrufer, ab wann er Werte braucht; beginnt die Reihe später, kommt
   eine [info]-Zeile (die Aufrufer brechen in diesem Fall selbst mit einer eigenen Meldung ab).
 
-WARUM der Accept-Header gesetzt ist (Diagnose vom 2026-11-10, fred_diagnose.py / fred_diagnose2.py):
-FRED beantwortete Python-Abrufe ohne Accept-Header nicht (Verbindung steht, aber keine Antwort -> "The read
-operation timed out"), während derselbe Abruf mit "Accept: text/csv,*/*" in unter 0,2 s ankam. Ein Chrome-User-Agent
-wird dagegen mit einem Verbindungsabbruch abgewiesen, deshalb bleibt der User-Agent bewusst schlicht. ALPN,
-IPv4/IPv6 und Proxy spielten keine Rolle. Sollte der Abruf wieder hängen, zeigt die Meldung je Versuch Dauer und
-Ursache; ein erneuter Lauf von fred_diagnose2.py grenzt den Unterschied ein.
+WARUM mehrere Wege (Diagnosen vom 2026-11-10 und 2026-11-29, fred_diagnose*.py):
+FRED liegt hinter einem Bot-Schutz (Akamai). Er bewertet einen Abruf nach mehreren Merkmalen zusammen (Kopfzeilen,
+User-Agent, Art des TLS-Verbindungsaufbaus) und antwortet bei zu niedriger Bewertung einfach nicht (-> "The read
+operation timed out"). Welche Kombination durchkommt, hat sich verschoben: Am 10.11. reichte Python mit
+"Accept: text/csv,*/*"; am 29.11. hing genau diese Kombination, während Python mit ausführlicheren, browserähnlichen
+Kopfzeilen, Python mit curl-User-Agent und curl mit den alten Kopfzeilen sofort antworteten. Ein Chrome-User-Agent
+wurde am 10.11. mit Verbindungsabbruch abgewiesen. Statt einer einzigen Einstellung gibt es deshalb mehrere Wege;
+fällt einer weg, greift meist ein anderer. Hängt es wieder überall, grenzt fred_diagnose3.py den Unterschied ein.
 """
 
 from __future__ import annotations
 
 import io
 import re
+import shutil
+import subprocess
 import time
 import urllib.request
 from datetime import datetime
@@ -45,10 +51,27 @@ from lib.pfade import data_dir
 
 FRED_CACHE_DIR = data_dir()      # daten/ im Hauptverzeichnis, gemeinsam für alle Skripte (lib/pfade.py)
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-REQUEST_HEADERS = {"User-Agent": "Mozilla/5.0 (taa-backtest)", "Accept": "text/csv,*/*"}
-ATTEMPTS = 3                       # Versuche je Reihe
-TIMEOUT_S = 20                     # Sekunden je Versuch (ein funktionierender Abruf dauert unter einer Sekunde)
-WAIT_BETWEEN_S = (2.0, 5.0)        # Wartezeit vor Versuch 2 und 3
+USER_AGENT = "Mozilla/5.0 (taa-backtest)"
+REQUEST_HEADERS = {"User-Agent": USER_AGENT, "Accept": "text/csv,*/*"}       # bis 29.11.2026 der einzige Weg
+BROWSER_HEADERS = {                                                         # browserähnlich, User-Agent schlicht
+    "User-Agent": USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/csv;q=0.9,*/*;q=0.8",
+    "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
+    "Accept-Encoding": "identity",
+    "Connection": "close",
+}
+CURL_UA_HEADERS = {"User-Agent": "curl/8.5.0", "Accept": "text/csv,*/*"}
+# Wege in der Reihenfolge des ersten Versuchs: (Name, Art, Kopfzeilen). Art "urllib" = Python, "curl" = curl-Programm
+# (in Windows 10/11 als curl.exe enthalten, unter Linux/macOS meist vorhanden; fehlt es, wird der Weg übersprungen).
+FETCH_WAYS = (
+    ("Browser-Kopfzeilen", "urllib", BROWSER_HEADERS),
+    ("curl-User-Agent", "urllib", CURL_UA_HEADERS),
+    ("curl-Programm", "curl", REQUEST_HEADERS),
+    ("bisherige Kopfzeilen", "urllib", REQUEST_HEADERS),
+)
+ROUNDS = 2                         # Durchgänge über alle Wege je Reihe
+TIMEOUT_S = 10                     # Sekunden je Versuch (ein funktionierender Abruf dauert unter einer Sekunde)
+WAIT_BETWEEN_S = (3.0,)            # Wartezeit vor Durchgang 2 (und weiteren)
 STALE_AFTER_DAYS = 10              # ab diesem Alter des letzten Wertes gilt ein Cache als veraltet
 SHRINK_TOLERANCE_ROWS = 3          # die neue Reihe darf höchstens so viele Zeilen weniger haben als der Cache
 
@@ -87,27 +110,72 @@ def parse_fred_csv(text: str, series_id: str) -> pd.Series:
     return out
 
 
-def _download(series_id: str) -> tuple[str, int]:
-    """Lädt die CSV mit Wiederholungen; gibt den geprüften Text und die Zahl der benötigten Versuche zurück
-    oder wirft den letzten Fehler."""
+# Erfahrung im laufenden Programm: erfolgreicher Weg zuerst, Wege ohne Antwort zuletzt (gilt für alle Reihen).
+_way_ok: str | None = None
+_way_failed: set[str] = set()
+
+
+def _fetch_urllib(url: str, headers: dict) -> str:
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as resp:
+        return resp.read().decode("utf-8")
+
+
+def _fetch_curl(url: str, headers: dict) -> str:
+    exe = shutil.which("curl.exe") or shutil.which("curl")
+    if not exe:
+        raise FileNotFoundError("curl ist nicht installiert")
+    cmd = [exe, "-sS", "--fail", "--max-time", str(int(TIMEOUT_S)), "--compressed"]
+    for key, value in headers.items():
+        cmd += ["-A", value] if key.lower() == "user-agent" else ["-H", f"{key}: {value}"]
+    proc = subprocess.run(cmd + [url], capture_output=True, timeout=TIMEOUT_S + 5)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        if proc.returncode == 28:
+            raise TimeoutError(f"curl: The read operation timed out ({err})")
+        raise RuntimeError(f"curl Rückgabe {proc.returncode}: {err[:150]}")
+    return proc.stdout.decode("utf-8")
+
+
+def _ordered_ways() -> list[tuple[str, str, dict]]:
+    ways = list(FETCH_WAYS)
+    ways.sort(key=lambda w: (w[0] != _way_ok, w[0] in _way_failed))   # stabil: sonst Reihenfolge wie FETCH_WAYS
+    return ways
+
+
+def _download(series_id: str) -> tuple[str, int, str]:
+    """Lädt die CSV über die Wege aus FETCH_WAYS, bis zu ROUNDS Durchgänge; gibt den geprüften Text, die Zahl der
+    Versuche und den erfolgreichen Weg zurück oder wirft den letzten Fehler."""
+    global _way_ok
     url = FRED_URL.format(series_id=series_id)
     last_exc: Exception | None = None
-    for attempt in range(1, ATTEMPTS + 1):
-        t0 = time.perf_counter()
-        try:
-            request = urllib.request.Request(url, headers=REQUEST_HEADERS)
-            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as resp:
-                text = resp.read().decode("utf-8")
-            parse_fred_csv(text, series_id)                      # nur prüfen, Ergebnis nicht benötigt
-            return text, attempt
-        except Exception as exc:                                  # noqa: BLE001
-            last_exc = exc
-            if attempt < ATTEMPTS:
-                wait = WAIT_BETWEEN_S[min(attempt - 1, len(WAIT_BETWEEN_S) - 1)]
-                print(f"[info]     FRED {series_id}: Versuch {attempt}/{ATTEMPTS} fehlgeschlagen nach "
-                      f"{time.perf_counter() - t0:.1f} s ({describe_failure(exc)}), neuer Versuch in {wait:g} s.")
-                time.sleep(wait)
-    assert last_exc is not None
+    attempt = 0
+    for rnd in range(1, ROUNDS + 1):
+        for name, kind, headers in _ordered_ways():
+            attempt += 1
+            t0 = time.perf_counter()
+            try:
+                text = _fetch_curl(url, headers) if kind == "curl" else _fetch_urllib(url, headers)
+                parse_fred_csv(text, series_id)                  # nur prüfen, Ergebnis nicht benötigt
+                _way_ok = name
+                _way_failed.discard(name)
+                return text, attempt, name
+            except FileNotFoundError:                             # curl fehlt: Weg stillschweigend überspringen
+                attempt -= 1
+                continue
+            except Exception as exc:                              # noqa: BLE001
+                last_exc = exc
+                _way_failed.add(name)
+                if _way_ok == name:
+                    _way_ok = None
+                print(f"[info]     FRED {series_id}: Weg „{name}“ fehlgeschlagen nach "
+                      f"{time.perf_counter() - t0:.1f} s ({describe_failure(exc)}).")
+        if rnd < ROUNDS:
+            wait = WAIT_BETWEEN_S[min(rnd - 1, len(WAIT_BETWEEN_S) - 1)]
+            print(f"[info]     FRED {series_id}: kein Weg erfolgreich, neuer Durchgang in {wait:g} s.")
+            time.sleep(wait)
+    if last_exc is None:
+        raise RuntimeError("kein Abrufweg verfügbar")
     raise last_exc
 
 
@@ -138,7 +206,7 @@ def load_fred_rate(series_id: str, needed_from=None) -> pd.Series:
     cache = FRED_CACHE_DIR / f"FRED_{series_id}.csv"
     cached = _read_cache(cache, series_id)
     try:
-        text, attempts = _download(series_id)
+        text, attempts, way = _download(series_id)
         out = parse_fred_csv(text, series_id)
         if cached is not None and len(out) + SHRINK_TOLERANCE_ROWS < len(cached):
             raise ValueError(f"die geladene Reihe ist kürzer als der Cache ({len(out)} statt {len(cached)} Zeilen)")
@@ -152,7 +220,9 @@ def load_fred_rate(series_id: str, needed_from=None) -> pd.Series:
             delta = f"{n_new} neue Zeile(n) gegen\u00fcber dem Cache"
         else:
             delta = "keine neuen Zeilen gegen\u00fcber dem Cache"
-        tries = "" if attempts == 1 else f" nach {attempts} Versuchen"
+        tries = f" über Weg „{way}“" if way != FETCH_WAYS[0][0] else ""
+        if attempts > 1:
+            tries += f" nach {attempts} Versuchen"
         print(f"[ok]       FRED {series_id}: Abruf erfolgreich{tries} ({out.index.min().date()} - "
               f"{out.index.max().date()}, {len(out)} Zeilen, {delta}).")
         return out
