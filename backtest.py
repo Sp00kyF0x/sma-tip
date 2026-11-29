@@ -197,7 +197,7 @@ CANARY_TICKER = P.CANARY_TICKER
 # 18MF.DE, Hauptfall; Finanzierung zum Euro-Zins), "USD" = Hebel nur auf den
 # Aktienindex, Wechselkurs 1x (wie DBPG.DE; Finanzierung zum US-Zins).
 LEVER_CURRENCY = "EUR"
-# Kalibrierte Parameter (kalibrierung_hebel.py, gegen reale ETFs, Lauf vom 2026-10-20): fixe Kosten
+# Kalibrierte Parameter (kalibrierung_hebel.py, gegen reale ETFs, Lauf vom 2026-11-29): fixe Kosten
 # p.a. bei Zinsdurchleitung 100 % und die FRED-Zinsreihe der Hebel-Finanzierung.
 LEVER_PARAMS = {
     "EUR": {"fixed_cost_pa": 0.0120, "funding_rate": "ECBDFR"},
@@ -569,8 +569,8 @@ def apply_taxes(daily_position: pd.Series,
                  tax_rate_by_position: dict[str, float],
                  vorabpauschale_faktor_by_position: dict[str, float],
                  basiszins: float = BASISZINS,
-                 apply_capital_gains_tax: bool = APPLY_CAPITAL_GAINS_TAX,
-                 apply_vorabpauschale: bool = APPLY_VORABPAUSCHALE,
+                 apply_capital_gains_tax: bool | None = None,
+                 apply_vorabpauschale: bool | None = None,
                  spread_by_position: dict[str, float] | None = None,
                  cash_return: pd.Series | None = None,
                  ) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
@@ -668,7 +668,14 @@ def apply_taxes(daily_position: pd.Series,
                                  die Vorabpauschale
       spread_cost_paid        - am jeweiligen Tag durch den Spread
                                  verlorener Betrag (Wechsel)
+
+    Ohne Angabe gelten APPLY_CAPITAL_GAINS_TAX / APPLY_VORABPAUSCHALE zum Zeitpunkt
+    des Aufrufs (so können andere Skripte den Steuermodus vor main() umstellen).
     """
+    if apply_capital_gains_tax is None:
+        apply_capital_gains_tax = APPLY_CAPITAL_GAINS_TAX
+    if apply_vorabpauschale is None:
+        apply_vorabpauschale = APPLY_VORABPAUSCHALE
     dates = daily_position.index
     positions = daily_position.to_numpy()
     years = dates.year.to_numpy()

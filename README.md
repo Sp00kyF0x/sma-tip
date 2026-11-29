@@ -20,9 +20,9 @@ oder Tagesgeld gehalten werden soll. Das Repository enthält
 ![2x: SMA-TIP, TIP, SMA und Buy & Hold nach Steuern, darunter der Drawdown von SMA-TIP und TIP](docs/img/vergleich_2x.png)
 
 - Mit einem 2x gehebelten S&P 500 kam SMA-TIP von Dezember 2004 bis November 2026 nach deutschen Steuern auf
-  **23,1 % CAGR** gegenüber 17,5 % bei Buy & Hold, bei einem Max. Drawdown von −59 % statt −82 %.
+  **23,0 % CAGR** gegenüber 17,2 % bei Buy & Hold, bei einem Max. Drawdown von −59 % statt −82 %.
 - SMA-TIP wechselt nur rund **2-mal pro Jahr** zwischen Aktien-ETF und Tagesgeld. Das ist der Hauptgrund, warum es
-  unter der deutschen Abgeltungsteuer klar vor dem reinen TIP-Signal liegt (19,7 %, rund 6 Wechsel pro Jahr).
+  unter der deutschen Abgeltungsteuer klar vor dem reinen TIP-Signal liegt (19,6 %, rund 6 Wechsel pro Jahr).
   Vor Steuern liegen beide fast gleichauf.
 - Der Vorteil entsteht in wenigen Krisen (2008, 2016, 2018, 2020, 2022). In Erholungsjahren wie 2019 und 2023 liegt
   Buy & Hold vorn.
@@ -91,6 +91,8 @@ Ein neues Signal gilt erst nach mehreren aufeinanderfolgenden Handelstagen als b
 | TIP | 1 Tag | 2 Tage |
 | SMA | 1 Tag | 2 Tage |
 
+Warum zwei Tage beim Wiedereinstieg, steht unter [Übrige Parameter](#übrige-parameter).
+
 ### Band um die SMA
 
 Das SMA-Signal hat ein Band (Hysterese), das **vor** dem Whipsaw-Filter wirkt:
@@ -102,49 +104,38 @@ dazwischen           bleibt der vorherige Zustand
 ```
 
 Der Ausstieg kommt also etwas vor dem Unterschreiten der SMA, der Wiedereinstieg erst mit Abstand darüber. Das verhindert
-viele Fehleinstiege knapp über der SMA. Herleitung und Grenzen stehen unter [Wahl der Parameter](#wahl-der-parameter).
+viele Fehleinstiege knapp über der SMA. Herleitung und Grenzen stehen unter [Wahl des Bandes](#wahl-des-bandes).
 Die Werte stehen in `strategie.toml` (`band_ausstieg_pct = -0.7`, `band_einstieg_pct = 2.0`); 0/0 schaltet das Band aus.
 `canary.py` zeigt im Fazit den Indexstand, ab dem der nächste Schlusskurs die Schwelle erreicht (für einen Kursalarm).
 
 ### Was gehalten wird
 
-- **RISK:** ein Risk-ETF aus der Kandidatenliste in `canary.py` (`RISK_TICKERS`: 2x-ETFs auf S&P 500, MSCI USA,
-  MSCI World und MSCI ACWI). Gewählt wird **einmal zu Beginn der Risk-Phase** der Kandidat mit dem höchsten
-  13612U-Momentum, gehalten wird er bis zum Phasenende.
-- **DEFENSIV:** Tagesgeld. Es gibt keine Defensiv-ETFs. Der Backtest verzinst Risk-off-Phasen mit dem
-  EZB-Einlagensatz abzüglich 0,25 % (nie unter 0 %). Ein Defensiv-ETF lohnt sich bei den vielen kurzen Phasen und den
-  Spreads nicht.
+- **RISK:** ein 2x-ETF aus der Kandidatenliste in `canary.py` (`RISK_TICKERS`: S&P 500, MSCI USA, MSCI World,
+  MSCI ACWI). Gewählt wird **einmal zu Beginn der Risk-Phase** der Kandidat mit dem höchsten 13612U-Momentum (wie beim
+  TIP-Signal); gehalten wird er bis zum Ende der Phase.
+- **DEFENSIV:** Tagesgeld. Der Backtest verzinst es mit dem EZB-Einlagensatz abzüglich 0,25 % (nie unter 0 %).
+  Defensiv-ETFs lohnen sich bei den vielen kurzen Phasen und den Spreads nicht (siehe
+  [Übrige Parameter](#übrige-parameter)).
 
-**Momentum der Risk-Kandidaten:** normales 13612U-Momentum auf den Kursen der letzten 21/63/126/252 Handelstage, wie beim
-Canary TIP (Fallbackkette 136U → 13U → 1U → längste Historie, wenn die Historie eines Kandidaten nicht reicht). Es ist
-unabhängig vom Regime, auch über Tagesgeld-Phasen hinweg.
-
-- **Zweistufige Abfrage:** Stufe 1 lädt TIP und `^NDX` über eine lange Historie (`REGIME_HISTORY_YEARS` = 10 plus Einlaufzeit)
-  und liefert die Regime-Historie. Stufe 2 bestimmt daraus den Beginn der aktuellen Risk-Phase und lädt die Kandidaten ab
-  einem Datum rund 252 Handelstage davor. Im Regime DEFENSIVE werden die Kandidaten nur zur Information geladen
-  (Momentum-Tabelle, Spitzenreiter); die Empfehlung bleibt Tagesgeld.
-- **Auswahl zum Phasenbeginn:** Das Script leitet den Phasenbeginn bei jedem Lauf aus der Regime-Historie ab (kein
-  gespeicherter Zustand) und gibt als „Gehalten“ das Asset aus, das zu Phasenbeginn vorn lag. Daneben steht „Heute vorn“
-  (heutiger Spitzenreiter, nur zur Information) und die Momentum-Tabelle mit beiden Markierungen. Die Push-Nachricht zeigt
-  als „Empfehlung“ den heutigen Spitzenreiter (Ticker im Titel, Name im Text), nicht das gehaltene Asset.
-- **Hebel:** Die Kandidaten werden ohne Hebel-Anpassung verglichen, der Pool enthält deshalb nur 2x-Produkte. Ein 1x-Produkt
-  (z. B. `XDEM.DE`) wurde entfernt: In einem Test der Auswahl zu den Phasenbeginnen mit echten Kursen wurde es nach Crashs
-  bevorzugt und kostete in der Erholung viel Rendite. Derselbe Test zeigte bei gleich gehebelten Kandidaten keinen belastbaren
-  Unterschied zwischen Kalender-Momentum und einem Momentum nur aus Risk-Tagen, daher die einfachere Methode. Die Auswahl
-  hat insgesamt wenig Einfluss (die Kandidaten sind sehr ähnlich), die Stichprobe umfasst nur rund 12 Phasen. Alle
-  Backtests verwenden ein festes S&P-500-Asset.
+Der Pool enthält nur 2x-Produkte, weil die Kandidaten ohne Hebel-Anpassung verglichen werden: Ein 1x-Produkt würde nach
+Crashs bevorzugt und in der Erholung viel Rendite kosten. Die Auswahl hat insgesamt wenig Einfluss, die Kandidaten sind
+sehr ähnlich. Alle Backtests verwenden deshalb ein festes S&P-500-Asset.
 
 ### Ausführung
 
-Das Script läuft nach US-Börsenschluss (Sicherheitspuffer bis 16:05 New Yorker Zeit).
-Das mit dem **heutigen** Schlusskurs bestätigte Regime ist die Grundlage für die Order am Abend.
-Im Backtest wirkt das Signal von Tag *d−1* an Tag *d* (kein Look-Ahead).
+`canary.py` läuft nach US-Börsenschluss (Sicherheitspuffer bis 16:05 New Yorker Zeit). Das mit dem **heutigen**
+Schlusskurs bestätigte Regime ist die Grundlage für die Order am Abend. Im Backtest wirkt das Signal von Tag *d−1* an
+Tag *d* (kein Look-Ahead).
+
+Die Ausgabe nennt als „Gehalten“ den Kandidaten, der zu Beginn der laufenden Risk-Phase vorn lag. Den Phasenbeginn leitet
+das Script bei jedem Lauf aus der Regime-Historie ab, es speichert keinen Zustand. Die Push-Nachricht zeigt dagegen den
+heutigen Spitzenreiter. Im Regime DEFENSIVE wird das Momentum der Kandidaten nur zur Information angezeigt.
 
 ---
 
 ## Ergebnisse des Backtests
 
-Quelle: `backtest.py`, Stand 11. November 2026, Zeitraum 7. Dezember 2004 (erstes TIP-Signal) bis 11. November 2026.
+Quelle: `backtest.py`, Zeitraum 7. Dezember 2004 (erstes TIP-Signal) bis 27. November 2026.
 Das Risk-Asset ist ein synthetischer S&P 500 aus `SPY` in EUR, 2x mit Hebel in EUR wie `18MF.DE` bzw. 1x wie `SXR8.DE`
 (Kalibrierung siehe [unten](#kalibrierung-des-hebel-modells)). Risk-off-Phasen als Tagesgeld, Spreads modelliert.
 „Nach Steuern“ heißt: Abgeltungsteuer bei jedem Verkauf (nach 30 % Teilfreistellung) und Vorabpauschale;
@@ -154,14 +145,14 @@ Das Risk-Asset ist ein synthetischer S&P 500 aus `SPY` in EUR, 2x mit Hebel in E
 
 | | CAGR nach Steuern | CAGR vor Steuern | Steuerlast | Max. Drawdown | Sortino | Wechsel pro Jahr |
 |---|---|---|---|---|---|---|
-| **2x SMA-TIP** | **23,1 %** | 26,9 % | −3,8 PP | −59,0 % | 1,11 | 2,0 |
-| 2x TIP | 19,7 % | 25,2 % | −5,5 PP | −58,4 % | 1,04 | 6,3 |
-| 2x B&H | 17,5 % | 17,7 % | −0,2 PP | −81,7 % | 0,86 | – |
+| **2x SMA-TIP** | **23,0 %** | 26,9 % | −3,9 PP | −59,0 % | 1,11 | 2,0 |
+| 2x TIP | 19,6 % | 25,1 % | −5,5 PP | −58,4 % | 1,04 | 6,3 |
+| 2x B&H | 17,2 % | 17,4 % | −0,2 PP | −81,7 % | 0,85 | – |
 | 2x SMA | 12,8 % | 16,3 % | −3,5 PP | −54,5 % | 0,81 | 3,5 |
 | **1x SMA-TIP** | **12,7 %** | 15,1 % | −2,4 PP | −32,3 % | 1,10 | 2,0 |
-| 1x B&H | 11,3 % | 11,5 % | −0,2 PP | −51,4 % | 0,91 | – |
-| 1x TIP | 11,2 % | 14,2 % | −3,0 PP | −31,7 % | 1,07 | 6,3 |
-| 1x SMA | 7,6 % | 9,6 % | −2,0 PP | −28,5 % | 0,84 | 3,5 |
+| 1x TIP | 11,1 % | 14,2 % | −3,1 PP | −31,7 % | 1,07 | 6,3 |
+| 1x B&H | 11,1 % | 11,4 % | −0,3 PP | −51,4 % | 0,90 | – |
+| 1x SMA | 7,5 % | 9,6 % | −2,1 PP | −28,5 % | 0,84 | 3,5 |
 
 Max. Drawdown und Sortino jeweils nach Steuern. Sortino = annualisierte Rendite geteilt durch die Abwärtsschwankung (nur
 Tage mit Verlust zählen als Risiko). Er passt besser zu einer Strategie, die gezielt Verluste vermeiden will, als der
@@ -177,8 +168,8 @@ darunter der Drawdown von SMA-TIP und TIP; grün hinterlegt die Risk-Phasen, rot
   identisch, weil SMA-TIP durchgehend investiert war. Die Unterschiede kommen aus wenigen Phasen: 2008 (+23 PP gegenüber
   B&H), 2009 (+19), 2016 (+41), 2018 (+17), 2020 (+40) und 2022 (+32). Am deutlichsten ist das 2008/09 zu sehen:
   Buy & Hold fällt auf rund ein Drittel des Startwerts, SMA-TIP auf rund 70 %.
-- **Wo er verloren geht:** In Erholungen nach einem Fehlsignal liegt Buy & Hold vorn, am deutlichsten 2019 (−13 PP),
-  2023 (−17 PP) und 2026 (−8 PP, Stand November; die aktuelle Tagesgeld-Phase seit 4. November ist darin enthalten).
+- **Wo er verloren geht:** In Erholungen nach einem Fehlsignal liegt Buy & Hold vorn, am deutlichsten 2019 (−13 PP)
+  und 2023 (−17 PP).
 - **Drawdown:** Der größte Verlust von SMA-TIP (−59 %) fällt in die Finanzkrise 2008, als TIP und Trend erst spät
   gemeinsam drehten. Schnelle Crashs wie im März 2020 oder April 2025 treffen auch SMA-TIP fast voll (rund −40 %), weil
   die Signale erst nach dem Absturz drehen. Schützen kann die Strategie vor allem in längeren Abwärtsphasen wie 2008/09
@@ -192,8 +183,8 @@ darunter der Drawdown von SMA-TIP und TIP; grün hinterlegt die Risk-Phasen, rot
 
 ![1x: SMA-TIP, TIP, SMA und Buy & Hold nach Steuern, darunter der Drawdown von SMA-TIP und TIP](docs/img/vergleich_1x.png)
 
-- Ohne Hebel ist der Vorsprung kleiner: SMA-TIP 12,7 % gegen 11,3 % bei Buy & Hold. Der Drawdown halbiert sich aber
-  fast (−32 % statt −51 %), der Sortino steigt von 0,91 auf 1,10.
+- Ohne Hebel ist der Vorsprung kleiner: SMA-TIP 12,7 % gegen 11,1 % bei Buy & Hold. Der Drawdown halbiert sich aber
+  fast (−32 % statt −51 %), der Sortino steigt von 0,90 auf 1,10.
 - Das reine TIP-Signal landet nach Steuern auf dem Niveau von Buy & Hold, vor Steuern liegt es knapp hinter SMA-TIP.
 - Der Hebel verstärkt beides: die vermiedenen Verluste in Krisen und die Kosten jedes Fehlsignals. Deshalb ist der
   Vorsprung von SMA-TIP mit 2x deutlich größer.
@@ -206,13 +197,13 @@ In Deutschland wird ein Kursgewinn erst beim Verkauf besteuert (Abgeltungsteuer 
 Teilfreistellung also rund 18,5 % des Gewinns). Wer selten verkauft, lässt die Steuer länger im Depot arbeiten
 (Steuerstundung). Dazu kommt jährlich die Vorabpauschale, die aber klein ist.
 
-- **SMA-TIP gegen TIP:** Vor Steuern liegen beide nah beieinander (2x: 26,9 % gegen 25,2 %, Sortino beide 1,27;
-  1x: 15,1 % gegen 14,2 %). Nach Steuern **verdoppelt** sich der Abstand (2x: 3,4 statt 1,7 PP; 1x: 1,5 statt 0,9 PP).
-  TIP verkauft rund dreimal so oft und verliert dadurch 5,5 PP CAGR an Steuern, SMA-TIP nur 3,8 PP. Der Hauptvorteil
+- **SMA-TIP gegen TIP:** Vor Steuern liegen beide nah beieinander (2x: 26,9 % gegen 25,1 %, Sortino beide 1,27;
+  1x: 15,1 % gegen 14,2 %). Nach Steuern **verdoppelt** sich der Abstand fast (2x: 3,4 statt 1,8 PP; 1x: 1,6 statt
+  0,9 PP). TIP verkauft rund dreimal so oft und verliert dadurch 5,5 PP CAGR an Steuern, SMA-TIP nur 3,9 PP. Der Hauptvorteil
   der Kombination gegenüber TIP allein ist also nicht ein besseres Timing, sondern die geringere Zahl an Verkäufen.
 - **SMA-TIP gegen Buy & Hold:** Hier wirkt es umgekehrt. Buy & Hold verkauft nie und zahlt im Backtest nur die
-  Vorabpauschale (−0,2 PP). Der Vorsprung von SMA-TIP schrumpft mit Steuern deshalb von 9,2 auf 5,6 PP (2x) bzw. von
-  3,6 auf 1,4 PP (1x). Er bleibt aber in beiden Fällen klar, bei deutlich kleinerem Drawdown.
+  Vorabpauschale (−0,2 bis −0,3 PP). Der Vorsprung von SMA-TIP schrumpft mit Steuern deshalb von 9,5 auf 5,8 PP (2x)
+  bzw. von 3,7 auf 1,6 PP (1x). Er bleibt aber in beiden Fällen klar, bei deutlich kleinerem Drawdown.
 - **Endbewertung:** Der Backtest bewertet das Depot am Ende ohne Verkauf. Bei Buy & Hold steckt darin der gesamte
   Gewinn seit 2004 als noch nicht versteuerte Reserve; ein Verkauf am Ende würde die CAGR von 2x Buy & Hold grob um
   1 PP senken. Bei SMA-TIP fiele nur Steuer auf den Gewinn seit dem letzten Wiedereinstieg an. Der Vergleich ist
@@ -224,8 +215,9 @@ Für ein Depot ohne laufende Besteuerung (etwa ein steuerlich gefördertes Alter
 ### Sensitivität: Hebel in USD
 
 Mit Hebel in USD (wie `DBPG.DE`, Wechselkurs wirkt einfach statt doppelt, Finanzierung zum US-Zins) erreicht 2x SMA-TIP
-21,6 % gegen 15,3 % bei Buy & Hold (+6,3 PP, Max. Drawdown −57 % gegen −83 %). Die Hebelwährung ändert vor allem einzelne
-Jahre, kaum den Vorsprung. Spreads spielen bei rund 2 Wechseln pro Jahr praktisch keine Rolle.
+21,6 % gegen 14,9 % bei Buy & Hold (+6,7 PP, Max. Drawdown −57 % gegen −83 %). Die Hebelwährung verschiebt vor allem
+einzelne Jahre (etwa 2020: +53 statt +40 PP gegenüber Buy & Hold); der Vorsprung bleibt in derselben Größenordnung wie
+im Hauptfall (+5,8 PP). Spreads spielen bei rund 2 Wechseln pro Jahr praktisch keine Rolle.
 
 ---
 
@@ -236,7 +228,7 @@ Jahre, kaum den Vorsprung. Spreads spielen bei rund 2 Wechseln pro Jahr praktisc
 **Warum ein synthetisches Asset?** Europäische ETFs werden zum Xetra-Schluss (17:30) bewertet, das Signal entsteht aber
 erst zum US-Schluss. Zum Xetra-Schluss sind nur rund 61–63 % der US-Tagesbewegung eingepreist. Ein Backtest mit echten
 ETF-Kursen „verkauft“ deshalb teils zu Kursen, die die Verluste des Abends noch nicht enthalten, und ist zu optimistisch
-(ältere Läufe: 2x rund 24,7 % statt 23,1 % CAGR). Der synthetische Kurs am US-Schluss entspricht einer Ausführung im
+(2x rund 1,5 PP CAGR zu hoch). Der synthetische Kurs am US-Schluss entspricht einer Ausführung im
 Abendhandel. Außerdem reicht er bis 2004 (und für die reine SMA bis 1993) zurück.
 
 **Wie kalibriert wird** (`analyse/kalibrierung_hebel.py`, wöchentliche Daten 2011–2026): Für jeden realen ETF wird das
@@ -259,110 +251,125 @@ als Annahme.
 
 ### Wahl des Bandes
 
-**Bestimmt auf der reinen SMA-Strategie.** Ob ein Band hilft, zeigt sich nur dort, wo das SMA-Signal etwas entscheidet.
-Im Hybrid ist das selten: Solange TIP auf RISK steht, spielt das SMA-Signal keine Rolle. Band und kein Band
-unterscheiden sich im Hybrid deshalb nur in rund einem Dutzend Situationen (6 von 22 Jahren). Jede davon verschiebt das
-Ergebnis sprunghaft, und schon ein einzelnes Ereignis kann eine Schwelle wie eine Kante aussehen lassen. Gewählt wurde
-das Band daher auf der reinen SMA-Strategie: 1993–2026, 2x mit Hebel in USD (so reicht das Modell bis 1993 zurück),
-ohne Steuern. Dort gibt es 77 Ereignisse in 27 abweichenden Jahren. Der Hybrid dient danach als Gegenprobe.
+**Ergebnis:** Ausstieg bei −0,7 %, Wiedereinstieg bei +2,0 % (Kurs relativ zur SMA200). In der reinen SMA-Strategie
+bringt das Band 1993–2026 +1,85 PP CAGR, senkt die Zahl der Wechsel von 169 auf 125 und den Max. Drawdown von −41 % auf
+−38 %. Im gehandelten SMA-TIP sind es +1,3 PP nach Steuern.
 
-Erste Bandtests sahen nach einem schmalen Grat aus und wurden verworfen. Ein Raster aus Ausstiegs- und
-Einstiegsschwelle (`analyse/plateau_band.py`, je Zelle ein vollständiger Backtest) zeigte dann ein breites Plateau.
+**Bestimmt auf der reinen SMA-Strategie.** Im Hybrid entscheidet das SMA-Signal nur, wenn TIP schon defensiv steht.
+Mit und ohne Band unterscheiden sich dort nur rund ein Dutzend Situationen in 6 von 22 Jahren. Das ist zu wenig, um
+Schwellen zu wählen, denn jede einzelne Situation verschiebt das Ergebnis sprunghaft. Die reine SMA-Strategie (2x mit
+Hebel in USD, so reicht das Modell bis 1993 zurück) hat 77 solcher Ereignisse in 27 Jahren. Gerechnet wird ohne Steuern,
+damit sich die Beiträge der Ereignisse exakt addieren. Der Hybrid dient danach als Gegenprobe.
+
+#### Ein breites Plateau
+
+`analyse/plateau_band.py` rechnet für jede Kombination aus Ausstiegs- und Einstiegsschwelle einen vollständigen Backtest.
 
 ![Plateau der reinen SMA-Strategie: CAGR-Differenz zum Standard ohne Band für alle Kombinationen aus Ausstieg und Einstieg](docs/img/band_plateau.png)
 
-Reine SMA-Strategie, 2x in USD, ohne Steuern, 1993–2026. Jede Zelle zeigt den CAGR-Unterschied einer Bandkombination
-zum Standard ohne Band (Quadrat oben links, 13,0 %). Der Stern ist das gewählte Band −0,7/+2,0.
+Jede Zelle zeigt den CAGR-Unterschied zum Standard ohne Band (Quadrat oben links, 13,0 % CAGR); der Stern ist das
+gewählte Band.
 
-- **Breite statt Spitze:** 89 % aller Kombinationen schlagen den Standard, im Schnitt um +0,6 PP. Das gewählte Band
-  liegt im stärksten Bereich: +1,85 PP, Max. Drawdown −38 % statt −41 %, 125 statt 169 Wechsel.
-- **Nicht von einem Jahr abhängig:** Ohne das beste Jahr (2011) bleiben +1,25 PP pro übrigem Jahr, 97 % der
-  Bootstrap-Ziehungen über die Jahre zeigen einen Vorteil, und in 18 von 27 abweichenden Jahren lag das Band vorn.
-- **Außerhalb der Stichprobe:** Der Wert −0,7/+2,0 war vorab festgelegt und wurde für 1993–2004 geprüft, einen
-  Zeitraum, den kein vorheriger Test gesehen hatte. Er hat bestanden, allerdings nur knapp (+0,7 PP CAGR, ohne das beste
-  Jahr etwa 0). Bis 2003 brachte das Band kaum etwas; der Vorteil entstand vor allem 2004–2013.
-- **Unabhängig von den Steuern:** Mit Steuern liegt das Plateau an derselben Stelle (−0,7/+2,0: +1,6 PP).
+- 89 % aller Kombinationen schlagen den Standard, im Schnitt um +0,6 PP. Schädlich wird das Band erst bei einem
+  Ausstieg unterhalb von etwa −1,7 %.
+- Das gewählte Band liegt im stärksten Bereich. Mit Steuern liegt das Plateau an derselben Stelle (+1,6 PP).
 
-![Stabilität des Band-Vorteils über die Jahre: Vorsprung ohne das beste Jahr, Bootstrap, Trefferquote](docs/img/band_stabilitaet.png)
+#### Nicht von wenigen Ereignissen abhängig
 
-**Prüfung je Ereignis.** Jahreszerlegungen sind grob, und benachbarte Zellen sind keine unabhängigen Belege.
-`analyse/ereignisse_band.py` zerlegt den Vorteil deshalb in einzelne Ereignisse: jede Phase, in der Band und Referenz
-verschieden positioniert sind. Ohne Steuern addieren sich die täglichen Log-Renditedifferenzen exakt, und der Zinseszins
-kann einzelne Phasen nicht aufblähen. Dazu gehört ein Vorzeichentest: Wäre das Band nutzlos, wäre jedes Ereignis ein
-Münzwurf; p ist die Wahrscheinlichkeit, mindestens so viele positive Ereignisse durch Zufall zu erhalten.
+Benachbarte Zellen sind keine unabhängigen Belege, denn sie unterscheiden sich von der Referenz meist in denselben
+Situationen. `analyse/ereignisse_band.py` zerlegt den Vorteil deshalb in einzelne Ereignisse: jede Phase, in der Band
+und Referenz verschieden positioniert sind.
+
+![Band-Vorsprung über die Zeit und Beitrag je Ereignis, gewähltes Band −0,7/+2,0 und Spanne des Plateau-Bereichs](docs/img/band_ereignisse.png)
+
+Oben der aufsummierte Vorsprung des gewählten Bandes (blau) und die Spanne aller Kombinationen im Plateau-Bereich (grau),
+unten der Beitrag jedes Ereignisses.
+
+- **Überwiegend positiv:** 51 von 77 Ereignissen gingen für das Band aus (66 %). Wäre das Band nutzlos, wäre jedes
+  Ereignis ein Münzwurf; so viele positive Ereignisse kämen dann nur mit 0,3 % Wahrscheinlichkeit zustande
+  (Vorzeichentest, p = 0,003).
+- **Auch ohne die größten Treffer:** Ohne die 3 besten Ereignisse bleiben +0,9 von +1,6 log-PP pro Jahr, ohne das beste
+  Jahr (2011) +1,25 PP.
+- **Aber konzentriert:** Die besten 3 Ereignisse tragen 43 % des Vorteils, die besten 5 rund zwei Drittel (August und
+  September 2011, Oktober 2018, August 2015, Juni 2008). Von 1994 bis 2000 lag das Band zeitweise hinten.
+- **Plateau-Bereich:** Alle 285 Kombinationen von Ausstieg −0,4 bis −1,1 und Einstieg +1,5 bis +2,4 teilen sich nur 82
+  Ereignisse. In 93 % dieser Kombinationen bleibt der Vorteil auch ohne die 3 besten Ereignisse positiv, in 69 % ist der
+  Vorzeichentest signifikant.
+
+<details>
+<summary>Ereignis-Prüfung für alle Kombinationen (Anteil positiver Ereignisse, Vorsprung ohne die 3 besten, Vorzeichentest)</summary>
 
 ![Ereignis-Stabilität: Anteil positiver Ereignisse, Vorsprung ohne die 3 besten, Vorzeichentest](docs/img/band_ereignis_raster.png)
 
-Gleiche Rechnung, Raster mit Schritt 0,05. Gepunktet ist der Plateau-Bereich (Ausstieg −0,4 bis −1,1, Einstieg +1,5
-bis +2,4).
+Raster mit Schritt 0,05; gepunktet ist der Plateau-Bereich.
 
-- **Viele Ereignisse, überwiegend positiv:** Für −0,7/+2,0 sind es 77 Ereignisse, davon 51 positiv (66 %,
-  p = 0,003). Ohne die 3 besten Ereignisse bleiben +0,9 von +1,6 log-PP pro Jahr. Früherer Ausstieg und späterer
-  Einstieg tragen beide bei.
-- **Das Plateau ist kein zusätzlicher Beleg:** Alle 285 Zellen des Plateau-Bereichs teilen sich nur 82 Ereignisse, und
-  die großen gehen fast überall gleich aus. Die Stichprobe sind also rund 80 Ereignisse, nicht Hunderte Zellen. Im
-  Bereich bleibt der Vorteil in 93 % der Zellen auch ohne die 3 besten Ereignisse positiv; der Vorzeichentest ist in
-  69 % der Zellen signifikant.
+</details>
 
-![Band-Vorsprung über die Zeit und Beitrag je Ereignis, Fokus −0,7/+2,0 und Spanne des Plateau-Bereichs](docs/img/band_ereignisse.png)
+#### Warum genau −0,7/+2,0
 
-- **Die Höhe ist konzentriert:** Die besten 3 Ereignisse machen 43 % des Vorteils aus, die besten 5 rund zwei Drittel
-  (August und September 2011, Oktober 2018, August 2015, Juni 2008).
+Damit einzelne Ereignisse nicht den Ausschlag geben, wird der Vorsprung über die Nachbarn (±0,2) gemittelt:
 
-**Lage innerhalb des Plateaus** (Schritt 0,05, über ±0,2 geglättet, damit einzelne Ereignisse nicht den Ausschlag
-geben):
+| Ausstieg (Einstieg +2,0) | −0,5 | −0,6 | **−0,7** | −0,8 | −1,0 |
+|---|---|---|---|---|---|
+| Vorsprung gemittelt (PP) | +1,41 | +1,56 | **+1,55** | +1,42 | +1,07 |
+| Vorzeichentest p | 0,001 | 0,004 | **0,003** | 0,011 | 0,073 |
 
-| Ausstieg (Einstieg +2,0) | −0,5 | −0,6 | **−0,7** | −0,8 | −0,9 | −1,0 |
-|---|---|---|---|---|---|---|
-| Vorsprung geglättet (PP) | +1,41 | +1,56 | **+1,55** | +1,42 | +1,30 | +1,07 |
-| Vorzeichentest p | 0,001 | 0,004 | **0,003** | 0,011 | 0,027 | 0,073 |
+| Einstieg (Ausstieg −0,7) | +1,5 | +1,9 | **+2,0** | +2,1 | +2,5 |
+|---|---|---|---|---|---|
+| Vorsprung gemittelt (PP) | +1,06 | +1,50 | **+1,55** | +1,58 | +1,34 |
+| Vorzeichentest p | 0,017 | 0,006 | **0,003** | 0,006 | 0,070 |
 
-| Einstieg (Ausstieg −0,7) | +1,5 | +1,7 | +1,9 | **+2,0** | +2,1 | +2,3 | +2,5 |
-|---|---|---|---|---|---|---|---|
-| Vorsprung geglättet (PP) | +1,06 | +1,33 | +1,50 | **+1,55** | +1,58 | +1,43 | +1,34 |
-| Vorzeichentest p | 0,017 | 0,007 | 0,006 | **0,003** | 0,006 | 0,020 | 0,070 |
+Der Ausstieg ist bei −0,6 bis −0,7 am stärksten. −0,5 hat zwar den kleinsten p-Wert, gemittelt aber weniger Vorsprung;
+tiefer als −0,8 wird der Vorteil schwächer und weniger belastbar. Der Einstieg liegt auf einem breiten Rücken von
++1,9 bis +2,2. Ein „besseres“ Feld aus dem feinen Raster zu wählen, hieße auf denselben Daten nachzuoptimieren; die Werte
+bleiben deshalb −0,7/+2,0.
 
-Der Ausstieg hat seine Mitte bei −0,6 bis −0,7; tiefer wird der Vorteil schwächer und weniger belastbar. Der Einstieg
-liegt auf einem breiten Rücken von etwa +1,9 bis +2,2, über +2,3 wird es schwächer (eine erweiterte Suche bis +5
-bestätigt das). Ein „besseres“ Feld aus dem feinen Raster zu wählen, hieße auf denselben Daten nachzuoptimieren; die
-Werte bleiben deshalb −0,7/+2,0.
+#### Gegenprobe im Hybrid
 
-**Gegenprobe im Hybrid.** Im gehandelten SMA-TIP (2x, nach Steuern, 2004–2026) bringt das Band +1,3 PP (23,0 % statt
-21,8 %), bei 43 statt 47 Wechseln und unverändertem Drawdown; 95 % aller Kombinationen liegen vor dem Standard.
+Im gehandelten SMA-TIP (2x, nach Steuern, 2004–2026) bringt das Band +1,3 PP (23,0 % statt 21,8 %), bei 43 statt 47
+Wechseln und unverändertem Drawdown. 95 % aller Kombinationen liegen vor dem Standard.
 
 ![Gegenprobe im Hybrid SMA-TIP: CAGR-Differenz zum Standard ohne Band, nach Steuern](docs/img/band_hybrid.png)
 
 Die Karte zerfällt in Blöcke, weil im Hybrid nur wenige Ereignisse zählen. Zwischen Ausstieg −0,6 und −0,7 liegt eine
 Stufe von rund 0,5 PP, die ein einziges Ereignis auslöst (der Kurs lag einmal zwischen SMA × 1,006 und SMA × 1,007).
-Darunter ist die Karte bis −1,1 flach. Sich danach zu richten (etwa −0,9), hieße auf dieses eine Ereignis zu
-optimieren; in der langen Historie wäre −0,9 schwächer. Beim Einstieg ist die Karte von +1,9 bis +2,4 flach, +2,0
-liegt also auf dem Höchstwert.
+Darunter ist die Karte bis −1,1 flach, beim Einstieg von +1,9 bis +2,4. Das gewählte Band liegt mit +1,26 PP nahe am
+Höchstwert (+1,30 PP bei −0,2/+0,9). Sich nach dieser Karte zu richten, hieße auf einzelne Ereignisse zu optimieren.
 
-**Bestätigung beim Wiedereinstieg (b=2) bleibt nötig.** Mit Band lag im Hybrid zunächst b=1 knapp vorn (23,3 % gegen
-23,1 %). Das hing aber an einem einzigen Tag (22./23. Oktober 2015). In der reinen SMA-Strategie 1993–2026 (rund 130 bis
-170 Wechsel) liegt b=2 in 254 von 336 Bandkombinationen vorn, im Plateau-Bereich in 95 % der Zellen (im Schnitt
-+0,5 PP), mit kleinerem Drawdown und weniger Wechseln.
+#### Was zu erwarten ist
 
-**Erwartung:** Die Richtung des Effekts ist belastbar, seine Höhe nicht. Realistisch ist der Durchschnitt des Plateaus,
-im Hybrid etwa +0,5 bis +1 PP CAGR, nicht der Bestwert. In Zeiträumen wie 1993–2004 kann davon wenig übrig bleiben.
+Die Richtung des Effekts ist belastbar, seine Höhe nicht. Die Werte standen fest, bevor der Zeitraum 1993–2004 geprüft
+wurde, den kein Test zuvor gesehen hatte. Dort brachte das Band nur +0,7 PP CAGR, ohne das beste Jahr etwa 0. Realistisch ist
+eher der Durchschnitt des Plateaus, im Hybrid etwa +0,5 bis +1 PP CAGR, als der Bestwert.
 
 ### Übrige Parameter
 
-Diverse Tests haben keine zusätzlichen Parameter bestätigt, die über den Standard hinaus etwas verbessern:
-Tagesfilter, mehrstimmige SMA-Abstimmung, kürzere SMAs als Zusatzfilter, eine volatilitätsabhängige Schwelle,
-das ungehebelte Asset statt Tagesgeld in Defensiv-Phasen, Zeitverschiebung der Signale,
-ein Drawdown-Signal (Kurs unter einem Anteil des k-Tage-Hochs) statt des SMA sowie Parameter-Overfitting-Prüfungen
-(PBO, Walk-forward, Monte-Carlo). Die SMA-Länge von 50 bis 350 Tagen zeigt ein breites Plateau; die SMA200 liegt darauf
-und bleibt der Standard. Gefundene Vorteile hingen jeweils an wenigen Episoden (z. B. Februar 2009, 2015/2022/2023).
-Übernommen wurden die Bestätigung beim SMA-Wiedereinstieg (2 statt 1 Tag) und das Band um die SMA.
+**Übernommen:**
+- **SMA200:** SMA-Längen von 50 bis 350 Tagen bilden ein breites Plateau; 200 liegt darauf.
+- **Zwei Tage Bestätigung beim SMA-Wiedereinstieg (b=2):** In der reinen SMA-Strategie 1993–2026 liegt b=2 in 254 von
+  336 Bandkombinationen vor b=1, im Plateau-Bereich in 95 % der Kombinationen (im Schnitt +0,5 PP), mit kleinerem
+  Drawdown und weniger Wechseln. Im Hybrid liegt b=1 knapp vorn (23,3 % gegen 23,1 %), aber nur wegen eines einzigen
+  Tages (22./23. Oktober 2015).
+
+**Geprüft, aber nicht übernommen** (gefundene Vorteile hingen jeweils an wenigen Episoden):
+- **Zusätzliche Filter am Trendsignal:** Tagesfilter, mehrstimmige SMA-Abstimmung, kürzere SMAs als Zusatzfilter, eine
+  volatilitätsabhängige Schwelle, ein Drawdown-Signal (Kurs unter einem Anteil des k-Tage-Hochs) statt der SMA.
+- **Früherer Ein- oder Ausstieg je nach Tempo**, mit dem der Kurs auf die SMA zuläuft: kein Mehrwert gegenüber den
+  festen Schwellen des Bandes.
+- **Andere Form des TIP-Signals:** ein Band um die Nulllinie des Momentums oder eine SMA statt des 13612U-Momentums.
+- **Zeitverschiebung der Signale.**
+- **Anderes Defensiv-Asset statt Tagesgeld:** der ungehebelte Aktien-ETF, `FXEU.AS` und der 3x-Short auf 30-jährige
+  US-Staatsanleihen `UL3S.MI`.
+
+Prüfungen auf Überanpassung (PBO, Walk-forward, Monte-Carlo) sprachen ebenfalls gegen zusätzliche Parameter.
 
 ### Grenzen
 
 - Die Ergebnisse hängen an wenigen Krisen; rund 22 Tagesgeld-Phasen in 22 Jahren sind eine kleine Stichprobe.
-- Auch der Vorteil des SMA-Bandes ist zu etwa der Hälfte von 3 bis 5 Ereignissen getragen (siehe
-  [Wahl des Bandes](#wahl-des-bandes)); benachbarte Parameter teilen dieselben Ereignisse.
-- Die Signale tragen im Hybrid nachweislich zum Ergebnis bei (Zeitverschiebungs-Test), der Standard liegt aber nahe an
-  einem Parametergipfel. Die Erwartungen für die Zukunft sollten vorsichtiger sein als die Historie.
+- Auch der Vorteil des Bandes ist konzentriert: Die 3 besten Ereignisse tragen 43 % davon (siehe
+  [Wahl des Bandes](#wahl-des-bandes)).
+- Die Signale tragen nachweislich zum Ergebnis bei (Zeitverschiebungs-Test). Die Parameter sind aber auf denselben
+  Daten gewählt, an denen sie gemessen werden; die Zukunft dürfte schwächer ausfallen als die Historie.
 - Das Modell ist synthetisch; echte ETFs können durch Indexlücke, Swap-Kosten und Ausführungszeitpunkt abweichen.
 
 ---
@@ -384,20 +391,20 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 
 | Datei | Zweck |
 |---|---|
-| `strategie.toml` | **Zentrale Strategie-Parameter:** Canary- und Trend-Ticker, Lookbacks, Whipsaw-Filter (a/b), SMA-Länge, Band. Gilt für `canary.py`, `backtest.py` und die Analyse-Skripte; geprüft von `lib/parameter.py` (bei ungültigen Werten bricht jedes Skript mit klarer Meldung ab). Nicht hier stehen bewusst getrennte Einstellungen: die Risk-Kandidaten (`canary.py`, echte ETFs) und Kosten/Steuern (`backtest.py`). |
-| `canary.py` | **Live-Signal.** Stufe 1: lädt TIP und `^NDX`, berechnet TIP-Momentum und das NDX-SMA200-Signal mit Band, filtert und kombiniert sie zur Regime-Historie (RISK oder DEFENSIVE). Stufe 2: bei RISK Auswahl des Kandidaten mit dem besten 13612U-Momentum zum Phasenbeginn, bei DEFENSIVE nur Anzeige des Momentums. Gibt Signal-Historie (10 Tage), Handlungsempfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Ticker-Konfiguration (`RISK_TICKERS`). |
-| `backtest.py` | **Backtest** mit rein synthetischem S&P 500 (SPY in EUR, 1x und 2x) statt realer ETF-Kurse. Kosten zeitvariabel: fixe Kosten + (Hebel − 1) × Zins (FRED), Hebelwährung in `LEVER_CURRENCY` umschaltbar (EUR wie 18MF.DE, USD wie DBPG.DE); Wechselkurs wird von Datenfehlern bereinigt. Risk-off-Phasen werden mit Tagesgeld verzinst. Enthält die deutsche Steuerlogik (abschaltbar über `APPLY_CAPITAL_GAINS_TAX` und `APPLY_VORABPAUSCHALE`), die Jahres-, Diagnose- und Phasen-Tabellen und Kennzahlen (CAGR, Drawdown, Sharpe, Sortino, Capture) für SMA-TIP, nur TIP und nur SMA gegen Buy & Hold, jeweils 1x und 2x. Ausgabe unter `ergebnisse/backtest/`: `backtest_ergebnis_<Steuermodus>.txt` und je Hebelstufe eine Grafik (Depotverlauf, darunter Drawdown). |
-| `stats.py` | **Depotauswertung:** liest CSV-Exporte der eigenen Käufe und Verkäufe (`stats/*.csv`), rekonstruiert den Bestand, berechnet Rendite und vergleicht mit Buy-&-Hold-Referenzen inklusive Vorabpauschale. Erzeugt `results.txt` und Plots je CSV unter `stats/`. Format siehe `docs/example.csv` (`date;action;ticker;shares;sum`, Semikolon, Dezimalkomma). |
+| `strategie.toml` | **Zentrale Strategie-Parameter:** Ticker, Lookbacks, Whipsaw-Filter (a/b), SMA-Länge, Band. Gilt für alle Skripte und wird von `lib/parameter.py` geprüft. Bewusst getrennt: die Risk-Kandidaten (`canary.py`) sowie Kosten und Steuern (`backtest.py`). |
+| `canary.py` | **Live-Signal:** berechnet TIP-Momentum und SMA-Signal mit Band, kombiniert sie zum Regime und wählt bei RISK den Kandidaten zum Phasenbeginn. Gibt Signal-Historie, Empfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Kandidatenliste `RISK_TICKERS`. |
+| `backtest.py` | **Backtest** mit synthetischem S&P 500 (1x und 2x), Tagesgeld, Spreads und deutscher Steuerlogik (abschaltbar über `APPLY_CAPITAL_GAINS_TAX` und `APPLY_VORABPAUSCHALE`, Hebelwährung über `LEVER_CURRENCY`). Vergleicht SMA-TIP, TIP und SMA mit Buy & Hold; Ausgabe unter `ergebnisse/backtest/`. |
+| `stats.py` | **Depotauswertung:** liest CSV-Exporte der eigenen Käufe und Verkäufe (`stats/*.csv`), berechnet Rendite und vergleicht mit Buy & Hold inklusive Vorabpauschale. Format siehe `docs/example.csv` (`date;action;ticker;shares;sum`, Semikolon, Dezimalkomma). |
 | `lib/parameter.py` | Liest und prüft `strategie.toml`. |
 | `lib/band.py` | SMA-Rohsignal mit Band, eine gemeinsame Umsetzung für Live-Signal und Backtest. |
 | `lib/pfade.py` | Zentrale Ordner (`daten/`, `ergebnisse/`), unabhängig vom Startverzeichnis; übernimmt einen alten Cache-Ordner `yf_data/` einmalig nach `daten/`. |
-| `lib/yf_data.py` | Kursdaten-Logik für alle Skripte: Abruf über yfinance mit Konsens-Abfrage, Kalender-Vollständigkeitsprüfung, Lückenfüllung aus zuvor bekannten Werten (`daten/`) und Korrektur von Kurssprüngen. Kein Kurs-Cache, damit rückwirkende Korrekturen von Yahoo ankommen. |
-| `lib/fred_data.py` | Zinsreihen-Logik (FRED, `ECBDFR` und `DFF`): Abruf über mehrere Wege (verschiedene Kopfzeilen, notfalls das Programm curl), weil FRED hinter einem Bot-Schutz liegt, mit Wiederholungen, Formatprüfung vor dem Speichern, Cache in `daten/` mit Altersangabe bei Ausfall. |
+| `lib/yf_data.py` | Kursdaten über yfinance mit Konsens-Abfrage, Vollständigkeitsprüfung, Lückenfüllung aus bekannten Werten (`daten/`) und Korrektur von Kurssprüngen. Kein Kurs-Cache, damit rückwirkende Korrekturen von Yahoo ankommen. |
+| `lib/fred_data.py` | Zinsreihen von FRED (`ECBDFR`, `DFF`) mit Cache in `daten/`. Ruft über mehrere Wege ab (verschiedene Kopfzeilen, notfalls das Programm curl), weil FRED hinter einem Bot-Schutz liegt. |
 | `lib/ntfy_push.py` | Liest die Ausgabe von `canary.py` und schickt eine kurze Push-Nachricht über [ntfy](https://ntfy.sh): „RISK: <Ticker>“ oder „DEFENSIVE: Tagesgeld“. Ein Regimewechsel erhöht die Priorität. Läuft im Workflow. |
-| `analyse/kalibrierung_hebel.py` | **Kalibrierung** des synthetischen Hebel-Modells: schätzt aus echten ETFs (18MF.DE, DBPG.DE, SXR8.DE, SXR4.DE) gegen SPY die fixen Kosten, die Zinsdurchleitung, die Hebelwährung und den Xetra-Zeitversatz (FRED-Zinsen, Newey-West-Regression). Liefert die Kostenparameter für `backtest.py`; Ausgabe unter `ergebnisse/kalibrierung/`. |
-| `analyse/plateau_band.py` | Raster über Ausstiegs- und Einstiegsschwelle des Bandes mit Plateau- und Stabilitätskarten (Vorsprung ohne bestes Jahr, Bootstrap, Trefferquote); Hybrid oder reine SMA, Modell wie `backtest.py` oder USD ab 1993, mit oder ohne Steuern. Ausgabe unter `ergebnisse/plateau_band/`. |
-| `analyse/readme_grafiken.py` | Erzeugt die Band-Grafiken dieser README neu: ruft `plateau_band.py` (reine SMA ohne Steuern und Hybrid mit Steuern) und `ereignisse_band.py` nacheinander auf und legt die Bilder unter `docs/img/` ab. Nennt am Ende die Ergebnistexte zum Abgleich der Zahlen. |
-| `analyse/ereignisse_band.py` | Zerlegt den Band-Vorteil der reinen SMA-Strategie (ohne Steuern, exakt additiv in Log-Renditen) in einzelne Ereignisse: Zahl, Anteil positiver Ereignisse, Vorzeichentest, Vorsprung ohne die besten Ereignisse; dazu die gemeinsamen Ereignisse im Plateau-Bereich. Raster wie `plateau_band.py` (Standard Schritt 0,05). Ausgabe unter `ergebnisse/ereignisse_band/`. |
+| `analyse/kalibrierung_hebel.py` | **Kalibrierung** des Hebel-Modells: schätzt aus echten ETFs gegen SPY fixe Kosten, Zinsdurchleitung, Hebelwährung und Xetra-Zeitversatz. Ausgabe unter `ergebnisse/kalibrierung/`. |
+| `analyse/plateau_band.py` | Raster über Ausstiegs- und Einstiegsschwelle des Bandes: Hybrid oder reine SMA, Modell wie `backtest.py` oder USD ab 1993, mit oder ohne Steuern. Ausgabe unter `ergebnisse/plateau_band/`. |
+| `analyse/ereignisse_band.py` | Zerlegt den Band-Vorteil der reinen SMA-Strategie in einzelne Ereignisse (Vorzeichentest, Vorsprung ohne die besten Ereignisse). Ausgabe unter `ergebnisse/ereignisse_band/`. |
+| `analyse/readme_grafiken.py` | Erzeugt alle Grafiken dieser README außer der Kalibrierung neu: Band-Analysen sowie `backtest.py` mit und ohne Steuern, daraus auch `steuerwirkung.png`. Nennt am Ende die Ergebnistexte zum Abgleich der Zahlen. |
 | `.github/workflows/canary.yml` | GitHub-Actions-Workflow: installiert Pakete, führt `canary.py` aus, sendet den Push (`lib/ntfy_push.py`) und meldet Fehler. Wird extern gestartet (siehe Einrichtung). |
 | `requirements.txt` | Festgelegte Paketversionen. `yfinance` ist bewusst nur nach unten begrenzt, weil Yahoo seine Schnittstelle regelmäßig ändert. Python 3.11 oder neuer (für `strategie.toml`). |
 
@@ -438,7 +445,7 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 4. Manuell testen: *Actions → TIP-Canary → Run workflow*.
 
 Lokal (Python 3.11 oder neuer): `pip install -r requirements.txt`, dann `python canary.py`. Backtest: `python backtest.py`.
-Analysen aus dem Hauptverzeichnis, z. B. `python analyse/plateau_band.py`. Strategie-Parameter nur in `strategie.toml` ändern.
+Analysen aus dem Hauptverzeichnis, z. B. `python analyse/plateau_band.py`; alle README-Grafiken mit `python analyse/readme_grafiken.py`. Strategie-Parameter nur in `strategie.toml` ändern.
 
 ---
 
