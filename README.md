@@ -131,18 +131,19 @@ Die Ausgabe nennt als „Gehalten“ den Kandidaten, der zu Beginn der laufenden
 das Script bei jedem Lauf aus der Regime-Historie ab, es speichert keinen Zustand. Im Regime DEFENSIVE wird das Momentum
 der Kandidaten nur zur Information angezeigt.
 
-Die Push-Nachricht nennt die laufende Phase mit Beginn und Dauer (am Tag eines Wechsels die beendete Phase), je Signal
-den Wert und die Bedingung, solange der Zustand bleibt, was das Regime wechseln würde und bei RISK das gehaltene Asset.
+Die Push-Nachricht nennt je Signal Wert und Zustand, was das Regime wechseln würde und bei RISK das gehaltene Asset; am
+Tag eines Wechsels zusätzlich die beendete Phase. Der Wert ist der Abstand zur maßgeblichen Schwelle, die Grenze liegt
+also bei beiden Signalen bei 0: bei TIP das Momentum, bei SMA der Abstand des Nasdaq-100 zu seiner SMA200 abzüglich der
+Bandschwelle (bei RISK +0,7 %, bei DEFENSIVE +2,0 %). Weil die Schwelle mit dem Zustand wechselt, springt der SMA-Wert
+bei einem Wechsel, auch wenn sich der Index kaum bewegt.
 Liegt heute ein anderer Kandidat vorn, steht er mit seinem Vorsprung im Momentum dabei (nur zur Information).
 Beispiel:
 
 ```
 DEFENSIVE: Tagesgeld
-Defensiv seit 04.11.2026 (22 Handelstage)
-TIP: −0,85 % · DEFENSIVE (solange ≤ 0 %)
-NDX: −3,10 % zur SMA200 · DEFENSIVE (solange ≤ +2,0 %)
+TIP: −0,85 % · DEFENSIVE
+SMA: −5,10 % · DEFENSIVE
 RISK, wenn ein Signal 2 Tage in Folge kippt
-Stand: 03.12.2026
 ```
 
 ---

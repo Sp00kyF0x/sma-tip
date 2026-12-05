@@ -793,7 +793,7 @@ def print_push_data(confirmed_position: pd.Series, today_regime: str, phase_star
       PUSH|held|<Ticker>|<Name>                                   (nur RISK)
       PUSH|leader|<Ticker>|<Name>|<Vorsprung in PP>               (nur RISK, wenn heute ein anderer vorn liegt)
     Die Bedingung zum Bleiben ist '>X' (RISK bleibt, solange Wert > X) oder '<=X' (DEFENSIVE bleibt, solange
-    Wert <= X), mit X in Prozent: TIP 0, SMA-Abstand +Ausstieg bzw. +Einstieg des Bandes."""
+    Wert <= X), mit X in Prozent: TIP 0, SMA-Abstand (Index zur SMA) +Ausstieg bzw. +Einstieg des Bandes."""
     print("\nPush-Daten (für lib/ntfy_push.py):")
     print(f"PUSH|phase|{today_regime}|{phase_start.date()}|{n_phase_days}|{int(phase_from_history_start)}")
     if n_phase_days == 1 and len(confirmed_position) > 1:
@@ -809,7 +809,7 @@ def print_push_data(confirmed_position: pd.Series, today_regime: str, phase_star
         print(f"PUSH|signal|{name}|{unit}|{state}|{value * 100:.4f}|{stay}|{pend}")
 
     signal("TIP", "", tip_state, tip_mom, 0.0, 0.0, tip_pending)
-    signal("NDX", f"zur SMA{TREND_SMA_DAYS}", trend_state, trend_gap,
+    signal("SMA", f"zur SMA{TREND_SMA_DAYS}", trend_state, trend_gap,
            -TREND_BAND_EXIT_PCT, TREND_BAND_ENTRY_PCT, trend_pending)
     print(f"PUSH|rules|{CONFIRMATION_A}|{CONFIRMATION_B}|{TREND_CONFIRMATION_A}|{TREND_CONFIRMATION_B}")
     if today_regime == RISK and chosen is not None:
