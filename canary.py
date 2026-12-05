@@ -507,16 +507,17 @@ def print_momentum_table(title: str,
 
 
 def current_phase_start(confirmed_position: pd.Series) -> tuple[pd.Timestamp, bool]:
-    """Erster Tag der aktuellen, mit dem letzten Schlusskurs bestätigten
-    RISK-Phase (der Tag, an dem der Wechsel zu RISK bestätigt wurde; das
-    Signal-Regime des Tages ist die Handlungsgrundlage der Abend-Order).
-    Zweiter Rückgabewert: True, falls die Phase schon am Beginn der
-    Regime-Historie läuft (der echte Beginn liegt dann davor)."""
-    not_risk = confirmed_position != RISK
-    if not not_risk.any():
+    """Erster Tag der aktuellen Phase (RISK oder DEFENSIVE) laut der mit dem
+    letzten Schlusskurs bestätigten Regime-Reihe: der Tag, an dem der Wechsel
+    in das heutige Regime bestätigt wurde (das Signal-Regime des Tages ist die
+    Handlungsgrundlage der Abend-Order). Zweiter Rückgabewert: True, falls die
+    Phase schon am Beginn der Regime-Historie läuft (der echte Beginn liegt
+    dann davor)."""
+    other = confirmed_position != confirmed_position.iloc[-1]
+    if not other.any():
         return confirmed_position.index[0], True
-    last_not_risk = not_risk[not_risk].index[-1]
-    pos = confirmed_position.index.get_loc(last_not_risk)
+    last_other = other[other].index[-1]
+    pos = confirmed_position.index.get_loc(last_other)
     return confirmed_position.index[pos + 1], False
 
 
@@ -594,11 +595,11 @@ def main() -> None:
     # Stufe 2: Risk-Kandidaten (im Regime RISK Auswahl, sonst nur Information)
     # ==================================================================
     chosen = None            # (Ticker, Score, Methode)
-    phase_start = None
-    phase_from_history_start = False
+    top_today = None
     moms_today: dict[str, dict] = {}
+    phase_start, phase_from_history_start = current_phase_start(confirmed_position)
+    n_phase_days = int((confirmed_position.index >= phase_start).sum())
     if today_regime == RISK:
-        phase_start, phase_from_history_start = current_phase_start(confirmed_position)
         # Normalfall: Auswahl zum Phasenbeginn. Läuft die Phase schon am Beginn der
         # Regime-Historie, ist der echte Beginn nicht bestimmbar - dann gilt
         # ersatzweise das heutige Ranking.
@@ -669,7 +670,6 @@ def main() -> None:
         leader = top_today[0]
         print(f"Gehalten (Wahl zum Phasenbeginn): {ticker} | {ALL_TICKER_NAMES[ticker]}")
         print(f"Heute vorn: {leader} | {ALL_TICKER_NAMES[leader]}")
-        n_phase_days = int(((confirmed_position.index >= phase_start)).sum())
         since = f"seit {phase_start.date()} ({n_phase_days} Handelstag(e))"
         if phase_from_history_start:
             since = f"mindestens {since}"
@@ -687,9 +687,10 @@ def main() -> None:
                   f"der Risk-Phase.")
     else:
         print("Empfehlung: Tagesgeld")
+        since = f"seit {phase_start.date()} ({n_phase_days} Handelstag(e))"
+        print(f"Defensiv-Phase {'mindestens ' if phase_from_history_start else ''}{since}.")
         if moms_today:
             leader = top_today[0]
-            # bewusst nicht "Heute vorn:" (diese Zeile wertet ntfy_push.py nur im Regime RISK aus)
             print(f"Momentum-Spitzenreiter heute (nur Information): {leader} | {ALL_TICKER_NAMES[leader]}")
             print_momentum_table(f"Momentum der Risk-Kandidaten heute ({today.date()}, nur Information)",
                                  RISK_TICKERS, moms_today, {leader: "heute vorne"})
@@ -768,6 +769,58 @@ def main() -> None:
 
     if scenarios:
         print("\n[Beachte den Hinweis oben zum im Aufbau befindlichen Regimewechsel.]")
+
+    print_push_data(confirmed_position, today_regime, phase_start, n_phase_days, phase_from_history_start,
+                    tip_state, canary_mom.loc[today], tip_pending,
+                    trend_state, trend_gap.loc[today], trend_pending,
+                    chosen, top_today, moms_today)
+
+
+def _push_threshold(value: float) -> str:
+    return f"{float(value) + 0.0:g}"
+
+
+def print_push_data(confirmed_position: pd.Series, today_regime: str, phase_start: pd.Timestamp,
+                    n_phase_days: int, phase_from_history_start: bool,
+                    tip_state: str, tip_mom: float, tip_pending: tuple[str, int, int] | None,
+                    trend_state: str, trend_gap: float, trend_pending: tuple[str, int, int] | None,
+                    chosen: tuple | None, top_today: tuple | None, moms_today: dict) -> None:
+    """Maschinenlesbare Zeilen für lib/ntfy_push.py (Format: PUSH|Art|Feld|Feld|...).
+      PUSH|phase|<Regime>|<Beginn>|<Handelstage>|<1 = Beginn vor der Regime-Historie>
+      PUSH|prev_phase|<Regime>|<Beginn>|<Handelstage>|<1/0>      (nur am ersten Tag einer neuen Phase)
+      PUSH|signal|<Name>|<Einheit>|<Zustand>|<Wert in %>|<Bedingung zum Bleiben>|<Aufbau Ziel:Tage/nötig oder ->
+      PUSH|rules|<TIP a>|<TIP b>|<SMA a>|<SMA b>
+      PUSH|held|<Ticker>|<Name>                                   (nur RISK)
+      PUSH|leader|<Ticker>|<Name>|<Vorsprung in PP>               (nur RISK, wenn heute ein anderer vorn liegt)
+    Die Bedingung zum Bleiben ist '>X' (RISK bleibt, solange Wert > X) oder '<=X' (DEFENSIVE bleibt, solange
+    Wert <= X), mit X in Prozent: TIP 0, SMA-Abstand +Ausstieg bzw. +Einstieg des Bandes."""
+    print("\nPush-Daten (für lib/ntfy_push.py):")
+    print(f"PUSH|phase|{today_regime}|{phase_start.date()}|{n_phase_days}|{int(phase_from_history_start)}")
+    if n_phase_days == 1 and len(confirmed_position) > 1:
+        prev = confirmed_position.iloc[:-1]
+        prev_start, prev_hist = current_phase_start(prev)
+        prev_days = int((prev.index >= prev_start).sum())
+        print(f"PUSH|prev_phase|{prev.iloc[-1]}|{prev_start.date()}|{prev_days}|{int(prev_hist)}")
+
+    def signal(name: str, unit: str, state: str, value: float, risk_th: float, def_th: float,
+               pending: tuple[str, int, int] | None) -> None:
+        stay = f">{_push_threshold(risk_th)}" if state == RISK else f"<={_push_threshold(def_th)}"
+        pend = "-" if pending is None else f"{pending[0]}:{pending[1]}/{pending[2]}"
+        print(f"PUSH|signal|{name}|{unit}|{state}|{value * 100:.4f}|{stay}|{pend}")
+
+    signal("TIP", "", tip_state, tip_mom, 0.0, 0.0, tip_pending)
+    signal("NDX", f"zur SMA{TREND_SMA_DAYS}", trend_state, trend_gap,
+           -TREND_BAND_EXIT_PCT, TREND_BAND_ENTRY_PCT, trend_pending)
+    print(f"PUSH|rules|{CONFIRMATION_A}|{CONFIRMATION_B}|{TREND_CONFIRMATION_A}|{TREND_CONFIRMATION_B}")
+    if today_regime == RISK and chosen is not None:
+        held = chosen[0]
+        print(f"PUSH|held|{held}|{ALL_TICKER_NAMES[held]}")
+        if top_today is not None and top_today[0] != held:
+            leader, _, method = top_today
+            key = dict((name, k) for k, name in SELECTION_METHODS).get(method, "13612u")
+            diff = moms_today.get(leader, {}).get(key, float("nan")) - moms_today.get(held, {}).get(key, float("nan"))
+            print(f"PUSH|leader|{leader}|{ALL_TICKER_NAMES[leader]}|"
+                  f"{'' if np.isnan(diff) else f'{diff * 100:.4f}'}")
 
 
 if __name__ == "__main__":

@@ -128,8 +128,22 @@ Schlusskurs bestätigte Regime ist die Grundlage für die Order am Abend. Im Bac
 Tag *d* (kein Look-Ahead).
 
 Die Ausgabe nennt als „Gehalten“ den Kandidaten, der zu Beginn der laufenden Risk-Phase vorn lag. Den Phasenbeginn leitet
-das Script bei jedem Lauf aus der Regime-Historie ab, es speichert keinen Zustand. Die Push-Nachricht zeigt dagegen den
-heutigen Spitzenreiter. Im Regime DEFENSIVE wird das Momentum der Kandidaten nur zur Information angezeigt.
+das Script bei jedem Lauf aus der Regime-Historie ab, es speichert keinen Zustand. Im Regime DEFENSIVE wird das Momentum
+der Kandidaten nur zur Information angezeigt.
+
+Die Push-Nachricht nennt die laufende Phase mit Beginn und Dauer (am Tag eines Wechsels die beendete Phase), je Signal
+den Wert und die Bedingung, solange der Zustand bleibt, was das Regime wechseln würde und bei RISK das gehaltene Asset.
+Liegt heute ein anderer Kandidat vorn, steht er mit seinem Vorsprung im Momentum dabei (nur zur Information).
+Beispiel:
+
+```
+DEFENSIVE: Tagesgeld
+Defensiv seit 04.11.2026 (22 Handelstage)
+TIP: −0,85 % · DEFENSIVE (solange ≤ 0 %)
+NDX: −3,10 % zur SMA200 · DEFENSIVE (solange ≤ +2,0 %)
+RISK, wenn ein Signal 2 Tage in Folge kippt
+Stand: 03.12.2026
+```
 
 ---
 
@@ -345,7 +359,10 @@ eher der Durchschnitt des Plateaus, im Hybrid etwa +0,5 bis +1 PP CAGR, als der 
 ### Übrige Parameter
 
 **Übernommen:**
-- **SMA200:** SMA-Längen von 50 bis 350 Tagen bilden ein breites Plateau; 200 liegt darauf.
+- **SMA200:** Geprüft wurden Längen von 100 bis 300 Tagen, jede mit einem eigenen Band. Kürzere SMAs als etwa
+  180 Tage sind in der reinen SMA-Strategie mit jedem Band deutlich schlechter (−2 bis −5 PP CAGR). Längere liegen dort
+  leicht vorn, verdanken das aber allein den Jahren vor 2010; im Hybrid kosten sie 0,5 bis 2,5 PP. 200 schneidet in
+  beiden gut ab. Sucht man bei SMA200 das Band frei, ergibt sich wieder −0,75/+2,0.
 - **Zwei Tage Bestätigung beim SMA-Wiedereinstieg (b=2):** In der reinen SMA-Strategie 1993–2026 liegt b=2 in 254 von
   336 Bandkombinationen vor b=1, im Plateau-Bereich in 95 % der Kombinationen (im Schnitt +0,5 PP), mit kleinerem
   Drawdown und weniger Wechseln. Im Hybrid liegt b=1 knapp vorn (23,3 % gegen 23,1 %), aber nur wegen eines einzigen
@@ -400,7 +417,7 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 | `lib/pfade.py` | Zentrale Ordner (`daten/`, `ergebnisse/`), unabhängig vom Startverzeichnis; übernimmt einen alten Cache-Ordner `yf_data/` einmalig nach `daten/`. |
 | `lib/yf_data.py` | Kursdaten über yfinance mit Konsens-Abfrage, Vollständigkeitsprüfung, Lückenfüllung aus bekannten Werten (`daten/`) und Korrektur von Kurssprüngen. Kein Kurs-Cache, damit rückwirkende Korrekturen von Yahoo ankommen. |
 | `lib/fred_data.py` | Zinsreihen von FRED (`ECBDFR`, `DFF`) mit Cache in `daten/`. Ruft über mehrere Wege ab (verschiedene Kopfzeilen, notfalls das Programm curl), weil FRED hinter einem Bot-Schutz liegt. |
-| `lib/ntfy_push.py` | Liest die Ausgabe von `canary.py` und schickt eine kurze Push-Nachricht über [ntfy](https://ntfy.sh): „RISK: <Ticker>“ oder „DEFENSIVE: Tagesgeld“. Ein Regimewechsel erhöht die Priorität. Läuft im Workflow. |
+| `lib/ntfy_push.py` | Liest die Ausgabe von `canary.py` (Zeilen `PUSH\|...`) und schickt eine kurze Push-Nachricht über [ntfy](https://ntfy.sh), als JSON, damit Umlaute ankommen: „RISK: <gehaltener Ticker>“ oder „DEFENSIVE: Tagesgeld“. Ein Regimewechsel erhöht die Priorität. Läuft im Workflow. |
 | `analyse/kalibrierung_hebel.py` | **Kalibrierung** des Hebel-Modells: schätzt aus echten ETFs gegen SPY fixe Kosten, Zinsdurchleitung, Hebelwährung und Xetra-Zeitversatz. Ausgabe unter `ergebnisse/kalibrierung/`. |
 | `analyse/plateau_band.py` | Raster über Ausstiegs- und Einstiegsschwelle des Bandes: Hybrid oder reine SMA, Modell wie `backtest.py` oder USD ab 1993, mit oder ohne Steuern. Ausgabe unter `ergebnisse/plateau_band/`. |
 | `analyse/ereignisse_band.py` | Zerlegt den Band-Vorteil der reinen SMA-Strategie in einzelne Ereignisse (Vorzeichentest, Vorsprung ohne die besten Ereignisse). Ausgabe unter `ergebnisse/ereignisse_band/`. |
