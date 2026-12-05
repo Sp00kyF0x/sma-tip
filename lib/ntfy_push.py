@@ -21,16 +21,19 @@ Nachricht:
             (Wochentag nach dem Cutoff, aber der letzte Kurs ist nicht von heute,
             z.B. US-Feiertag): Präfix "Börse zu: ", niedrige Priorität, kein
             "Wechsel zu" (ein damaliger Wechsel wurde schon gemeldet).
-  Inhalt:   - laufende Phase mit Beginn und Handelstagen; am Tag eines Wechsels
-              die beendete Phase
-            - je Signal Wert, Zustand und die Bedingung, solange der Zustand
-              bleibt ("solange > 0 %"), bzw. "Tag 1 von 2 ..." bei einem
-              Wechsel im Aufbau
+  Inhalt:   - nur am Tag eines Wechsels: die beendete Phase mit Zeitraum und
+              Handelstagen
+            - je Signal (TIP, SMA) Wert und Zustand; der Wert ist der Abstand
+              zur maßgeblichen Schwelle, die Grenze liegt also immer bei 0
+              (TIP: Momentum; SMA: Abstand des Index zur SMA minus der Band-
+              schwelle, bei RISK der Ausstiegs-, bei DEFENSIVE der Einstiegs-
+              schwelle); bei einem Wechsel im Aufbau "Tag 1 von 2"
             - was das Regime wechseln würde
             - bei RISK das gehaltene Asset (Wahl zum Phasenbeginn; am Tag des
               Wechsels "Kaufen:") und, falls heute ein anderer Kandidat vorn
               liegt, dieser mit seinem Vorsprung im Momentum
-            - Stand und bei Bedarf Warnzeilen
+            - bei geschlossener Börse der Stand (sonst zeigt das Datum der
+              Nachricht ihn), bei Bedarf Warnzeilen
 Die vollständige Ausgabe steht im Protokoll des GitHub-Laufs.
 """
 
@@ -143,7 +146,7 @@ def parse_output(text: str) -> dict:
                                     "op": op, "threshold": th, "pending": pend})
         elif kind == "rules":
             a_tip, b_tip, a_sma, b_sma = (int(x) for x in f[1:5])
-            info["rules"] = {"TIP": (a_tip, b_tip), "NDX": (a_sma, b_sma)}
+            info["rules"] = {"TIP": (a_tip, b_tip), "SMA": (a_sma, b_sma)}
         elif kind == "held":
             info["held"] = (f[1], f[2])
         elif kind == "leader":
@@ -164,15 +167,14 @@ def parse_output(text: str) -> dict:
 # Nachricht bauen
 # ----------------------------------------------------------------------
 def _signal_line(sig: dict) -> str:
-    unit = f" {sig['unit']}" if sig["unit"] else ""
-    head = f"{sig['name']}: {_fmt_pct(sig['value'])}{unit} · {sig['state']}"
+    """Wert relativ zur maßgeblichen Schwelle (TIP: 0; SMA: Abstand zur SMA minus Ausstiegs- bzw. Einstiegsschwelle
+    des Bandes, je nach Zustand), damit die Grenze immer bei 0 liegt: RISK bleibt, solange > 0; DEFENSIVE, solange
+    <= 0."""
+    head = f"{sig['name']}: {_fmt_pct(sig['value'] - sig['threshold'])} · {sig['state']}"
     pend = sig["pending"]
     if pend is not None and pend[0] != sig["state"]:
-        where = (f"über {_fmt_threshold(sig['threshold'])}" if pend[0] == RISK
-                 else f"≤ {_fmt_threshold(sig['threshold'])}")
-        return f"{head}, Tag {pend[1]} von {pend[2]} {where}"
-    rel = ">" if sig["op"] == ">" else "≤"
-    return f"{head} (solange {rel} {_fmt_threshold(sig['threshold'])})"
+        return f"{head}, Tag {pend[1]} von {pend[2]}"
+    return head
 
 
 def _change_line(regime: str, signals: list[dict], rules: dict) -> str:
@@ -191,7 +193,7 @@ def _change_line(regime: str, signals: list[dict], rules: dict) -> str:
     soon = [s for s in signals if s["pending"] is not None and s["pending"][0] == RISK
             and s["pending"][2] - s["pending"][1] == 1]
     if soon:
-        conds = " oder ".join(f"{s['name']} über {_fmt_threshold(s['threshold'])}" for s in soon)
+        conds = " oder ".join(f"{s['name']} über 0 %" for s in soon)
         return f"RISK morgen, wenn {conds} bleibt"
     b = {s["name"]: rules[s["name"]][1] for s in signals}
     if len(set(b.values())) == 1:
@@ -238,10 +240,6 @@ def build_message(text: str) -> tuple[str, str, int]:
         if prev["from_history_start"]:
             span = "mindestens " + span
         lines.append(f"{PHASE_LABEL[prev['regime']]}-Phase beendet ({span}, {_days(prev['days'])})")
-    else:
-        ph = info["phase"]
-        since = ("seit mindestens " if ph["from_history_start"] else "seit ") + _fmt_date(ph["start"])
-        lines.append(f"{PHASE_LABEL[ph['regime']]} {since} ({_days(ph['days'])})")
 
     lines += [_signal_line(s) for s in info["signals"]]
     lines.append(_change_line(regime, info["signals"], info["rules"]))
@@ -253,7 +251,8 @@ def build_message(text: str) -> tuple[str, str, int]:
             lines.append(f"Heute vorn: {name}"
                          + (f" ({_fmt_threshold(diff).replace(' %', ' PP')} Momentum)" if diff is not None else ""))
 
-    lines.append(f"Stand: {_fmt_date(info['stand'])}" + (" (Börse geschlossen, keine neuen Kurse)" if closed else ""))
+    if closed:
+        lines.append(f"Börse geschlossen, Stand {_fmt_date(info['stand'])}")
     lines += [_short_warning(w) for w in info["warnings"]]
 
     body = "\n".join(lines)
