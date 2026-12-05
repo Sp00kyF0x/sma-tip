@@ -788,12 +788,16 @@ def print_push_data(confirmed_position: pd.Series, today_regime: str, phase_star
     """Maschinenlesbare Zeilen für lib/ntfy_push.py (Format: PUSH|Art|Feld|Feld|...).
       PUSH|phase|<Regime>|<Beginn>|<Handelstage>|<1 = Beginn vor der Regime-Historie>
       PUSH|prev_phase|<Regime>|<Beginn>|<Handelstage>|<1/0>      (nur am ersten Tag einer neuen Phase)
-      PUSH|signal|<Name>|<Einheit>|<Zustand>|<Wert in %>|<Bedingung zum Bleiben>|<Aufbau Ziel:Tage/nötig oder ->
+      PUSH|signal|<Name>|<Einheit>|<Zustand>|<Wert in %>|<Bedingung zum Bleiben>|<Aufbau Ziel:Tage/nötig oder ->|
+                  <Schwelle für den nächsten Schluss in %>
       PUSH|rules|<TIP a>|<TIP b>|<SMA a>|<SMA b>
       PUSH|held|<Ticker>|<Name>                                   (nur RISK)
       PUSH|leader|<Ticker>|<Name>|<Vorsprung in PP>               (nur RISK, wenn heute ein anderer vorn liegt)
     Die Bedingung zum Bleiben ist '>X' (RISK bleibt, solange Wert > X) oder '<=X' (DEFENSIVE bleibt, solange
-    Wert <= X), mit X in Prozent: TIP 0, SMA-Abstand (Index zur SMA) +Ausstieg bzw. +Einstieg des Bandes."""
+    Wert <= X), mit X in Prozent: TIP 0, SMA-Abstand (Index zur SMA) +Ausstieg bzw. +Einstieg des Bandes.
+    Die Schwelle für den nächsten Schluss richtet sich nach dem ROHSIGNAL (bei einem Wechsel im Aufbau dessen Ziel):
+    Das Band hat ein Gedächtnis, nach einem Schluss über dem Einstieg zählt der nächste Tag schon als RISK, solange
+    der Schluss über der Ausstiegsschwelle bleibt (siehe lib/band.py)."""
     print("\nPush-Daten (für lib/ntfy_push.py):")
     print(f"PUSH|phase|{today_regime}|{phase_start.date()}|{n_phase_days}|{int(phase_from_history_start)}")
     if n_phase_days == 1 and len(confirmed_position) > 1:
@@ -806,7 +810,9 @@ def print_push_data(confirmed_position: pd.Series, today_regime: str, phase_star
                pending: tuple[str, int, int] | None) -> None:
         stay = f">{_push_threshold(risk_th)}" if state == RISK else f"<={_push_threshold(def_th)}"
         pend = "-" if pending is None else f"{pending[0]}:{pending[1]}/{pending[2]}"
-        print(f"PUSH|signal|{name}|{unit}|{state}|{value * 100:.4f}|{stay}|{pend}")
+        raw = pending[0] if pending is not None else state
+        nxt = risk_th if raw == RISK else def_th
+        print(f"PUSH|signal|{name}|{unit}|{state}|{value * 100:.4f}|{stay}|{pend}|{_push_threshold(nxt)}")
 
     signal("TIP", "", tip_state, tip_mom, 0.0, 0.0, tip_pending)
     signal("SMA", f"zur SMA{TREND_SMA_DAYS}", trend_state, trend_gap,
