@@ -27,7 +27,8 @@ Nachricht:
               zur maßgeblichen Schwelle, die Grenze liegt also immer bei 0
               (TIP: Momentum; SMA: Abstand des Index zur SMA minus der Band-
               schwelle, bei RISK der Ausstiegs-, bei DEFENSIVE der Einstiegs-
-              schwelle); bei einem Wechsel im Aufbau "Tag 1 von 2"
+              schwelle); bei einem Wechsel im Aufbau "Tag 1 von 2", gemessen
+              an der Schwelle des neuen Zustands (dort zählt der nächste Tag)
             - was das Regime wechseln würde
             - bei RISK das gehaltene Asset (Wahl zum Phasenbeginn; am Tag des
               Wechsels "Kaufen:") und, falls heute ein anderer Kandidat vorn
@@ -142,8 +143,9 @@ def parse_output(text: str) -> dict:
                 done, needed = counts.split("/")
                 pend = (target, int(done), int(needed))
             op, th = _parse_condition(f[5])
+            nxt = float(f[7]) if len(f) > 7 and f[7] else th
             info["signals"].append({"name": f[1], "unit": f[2], "state": f[3], "value": float(f[4]),
-                                    "op": op, "threshold": th, "pending": pend})
+                                    "op": op, "threshold": th, "next_threshold": nxt, "pending": pend})
         elif kind == "rules":
             a_tip, b_tip, a_sma, b_sma = (int(x) for x in f[1:5])
             info["rules"] = {"TIP": (a_tip, b_tip), "SMA": (a_sma, b_sma)}
@@ -167,10 +169,11 @@ def parse_output(text: str) -> dict:
 # Nachricht bauen
 # ----------------------------------------------------------------------
 def _signal_line(sig: dict) -> str:
-    """Wert relativ zur maßgeblichen Schwelle (TIP: 0; SMA: Abstand zur SMA minus Ausstiegs- bzw. Einstiegsschwelle
-    des Bandes, je nach Zustand), damit die Grenze immer bei 0 liegt: RISK bleibt, solange > 0; DEFENSIVE, solange
-    <= 0."""
-    head = f"{sig['name']}: {_fmt_pct(sig['value'] - sig['threshold'])} · {sig['state']}"
+    """Wert relativ zur Schwelle, die für den nächsten Schluss gilt (TIP: 0; SMA: Abstand zur SMA minus Ausstiegs-
+    bzw. Einstiegsschwelle des Bandes, je nach Rohsignal), damit die Grenze immer bei 0 liegt. Bei einem Wechsel im
+    Aufbau ist das die Schwelle des neuen Zustands: Nach einem Schluss über dem Einstieg reicht am nächsten Tag ein
+    Schluss über der Ausstiegsschwelle (Gedächtnis des Bandes, siehe lib/band.py)."""
+    head = f"{sig['name']}: {_fmt_pct(sig['value'] - sig['next_threshold'])} · {sig['state']}"
     pend = sig["pending"]
     if pend is not None and pend[0] != sig["state"]:
         return f"{head}, Tag {pend[1]} von {pend[2]}"
