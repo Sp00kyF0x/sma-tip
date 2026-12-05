@@ -6,38 +6,37 @@ Aufruf (siehe .github/workflows/canary.yml):
 
 Das Thema (Topic) kommt aus der Umgebungsvariable NTFY_TOPIC (in GitHub
 als Secret hinterlegt). Optional: NTFY_SERVER (Standard https://ntfy.sh).
+Gesendet wird als JSON (Thema, Titel, Text, Priorität), damit Umlaute auch im
+Titel richtig ankommen (HTTP-Kopfzeilen wären nicht UTF-8).
 
-Die Werte werden aus der Textausgabe von canary.py gelesen (letzte Zeile
-der Signal-Historie, Zeile "Aktuell bestätigtes Regime", Zeile
-"Heute vorn:", Zeile "Risk-Phase seit", [warn]-Zeilen). Ändert sich das
-Ausgabeformat von canary.py, muss dieses Script angepasst werden; kann es
-die Ausgabe nicht lesen, bricht es ab (der Workflow meldet das per Push).
+Gelesen werden aus der Textausgabe von canary.py: die Zeilen "PUSH|..." (Phase,
+Signale mit Bedingung, gehaltenes Asset, heutiger Spitzenreiter; Format siehe
+print_push_data() in canary.py), die Zeile "Aktuell bestätigtes Regime", die
+Signal-Historie (Regime des Vortags) und [warn]-Zeilen. Kann das Script die
+Ausgabe nicht lesen, bricht es ab (der Workflow meldet das per Push).
 
 Nachricht:
-  Das Regime ist RISK oder DEFENSIVE (im Regime DEFENSIVE wird nur
-  Tagesgeld gehalten; es gibt keine Defensiv-ETFs und keinen Cash-Zustand).
-  Titel:    "<Regime>: <Asset>", also "RISK: <Ticker>" oder "DEFENSIVE:
-            Tagesgeld". Bei einem Regimewechsel "Wechsel zu <Regime>:
-            <Asset>" (hohe Priorität). Ein Wechsel liegt nur vor, wenn
-            sich das Regime gegenüber dem Vortag ändert. Titel und
-            Empfehlung nennen den heutigen Spitzenreiter im Momentum
-            ("Heute vorn" in der Ausgabe von canary.py), nur zur
-            Information; er kann sich innerhalb einer Phase ändern. Das
-            tatsächlich gehaltene Asset (Wahl zum Phasenbeginn) steht nur
-            in der Ausgabe von canary.py.
-            Börse geschlossen (Wochentag nach dem Cutoff, aber der letzte
-            Kurs ist nicht von heute, z.B. US-Feiertag): Titel mit
-            Präfix "Börse zu: ", niedrige Priorität, kein "Wechsel zu"
-            (der Stand ist der des letzten Handelstags, ein damaliger Wechsel
-            wurde schon gemeldet).
-  Inhalt:   TIP-Wert, SMA-Abstand (NDX zur SMA200), Regime, Empfehlung
-            (bei RISK der Name des Assets, nicht der Ticker), bei RISK der Beginn der Risk-Phase, Stand, bei Bedarf
-            Warnzeilen (z.B. Lauf vor dem Cutoff, korrigierter Kurssprung).
+  Titel:    "RISK: <gehaltener Ticker>" oder "DEFENSIVE: Tagesgeld"; bei einem
+            Regimewechsel "Wechsel zu ..." (hohe Priorität). Börse geschlossen
+            (Wochentag nach dem Cutoff, aber der letzte Kurs ist nicht von heute,
+            z.B. US-Feiertag): Präfix "Börse zu: ", niedrige Priorität, kein
+            "Wechsel zu" (ein damaliger Wechsel wurde schon gemeldet).
+  Inhalt:   - laufende Phase mit Beginn und Handelstagen; am Tag eines Wechsels
+              die beendete Phase
+            - je Signal Wert, Zustand und die Bedingung, solange der Zustand
+              bleibt ("solange > 0 %"), bzw. "Tag 1 von 2 ..." bei einem
+              Wechsel im Aufbau
+            - was das Regime wechseln würde
+            - bei RISK das gehaltene Asset (Wahl zum Phasenbeginn; am Tag des
+              Wechsels "Kaufen:") und, falls heute ein anderer Kandidat vorn
+              liegt, dieser mit seinem Vorsprung im Momentum
+            - Stand und bei Bedarf Warnzeilen
 Die vollständige Ausgabe steht im Protokoll des GitHub-Laufs.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -46,15 +45,24 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 MAX_BYTES = 3900
+RISK, DEFENSIVE = "RISK", "DEFENSIVE"
+PHASE_LABEL = {RISK: "Risk", DEFENSIVE: "Defensiv"}
+MINUS = "\u2212"
 
 
-REGIME_LABELS = {"RISK": "RISK", "DEFENSIVE": "DEFENSIVE"}
+# ----------------------------------------------------------------------
+# Formatierung
+# ----------------------------------------------------------------------
+def _fmt_pct(value: float) -> str:
+    """1.853 -> '+1,85 %', -0.5 -> '−0,50 %'."""
+    return f"{value:+.2f}".replace(".", ",").replace("-", MINUS) + " %"
 
 
-def _fmt_pct(text: str) -> str:
-    """'-2.13%' -> '-2,13 %' (Vorzeichen immer sichtbar, Komma)."""
-    value = float(text.strip().rstrip("%"))
-    return f"{value:+.2f}".replace(".", ",") + " %"
+def _fmt_threshold(value: float) -> str:
+    """0 -> '0 %', 0.7 -> '+0,7 %', 2 -> '+2,0 %'."""
+    if abs(value) < 1e-12:
+        return "0 %"
+    return f"{value:+.1f}".replace(".", ",").replace("-", MINUS) + " %"
 
 
 def _fmt_date(iso: str) -> str:
@@ -62,6 +70,21 @@ def _fmt_date(iso: str) -> str:
     return f"{d}.{m}.{y}"
 
 
+def _fmt_span(start_iso: str, end_iso: str) -> str:
+    """'12.03.–03.12.2026' (Jahr am Anfang nur, wenn es abweicht)."""
+    start, end = _fmt_date(start_iso), _fmt_date(end_iso)
+    if start_iso[:4] == end_iso[:4]:
+        start = start[:6]
+    return f"{start}\u2013{end}"
+
+
+def _days(n: int) -> str:
+    return f"{n} Handelstag" if n == 1 else f"{n} Handelstage"
+
+
+# ----------------------------------------------------------------------
+# Ausgabe von canary.py lesen
+# ----------------------------------------------------------------------
 def _run_date_ny(text: str) -> datetime:
     """Zeitpunkt des Laufs in New Yorker Zeit, gelesen aus der ersten Zeile von
     canary.py ("Aktuelle Zeit: 2026-11-26 22:06:00 (Berlin) / ..."), sonst jetzt."""
@@ -83,38 +106,99 @@ def _market_closed(info: dict, text: str) -> bool:
     return run.weekday() < 5 and info["stand"] != run.date().isoformat()
 
 
+def _parse_condition(text: str) -> tuple[str, float]:
+    """'>0.7' -> ('>', 0.7); '<=2' -> ('<=', 2.0)."""
+    m = re.fullmatch(r"(>|<=)(-?[\d.]+)", text)
+    if not m:
+        raise ValueError(f"Bedingung nicht lesbar: {text!r}")
+    return m.group(1), float(m.group(2))
+
+
 def parse_output(text: str) -> dict:
     lines = text.splitlines()
-    info: dict = {"state": None, "stand": None, "target": None,
-                  "phase_since": None, "prev_state": None, "tip": None,
-                  "gap": None, "warnings": []}
+    info: dict = {"state": None, "stand": None, "prev_state": None, "warnings": [],
+                  "phase": None, "prev_phase": None, "signals": [], "rules": None,
+                  "held": None, "leader": None}
 
     for line in lines:
         m = re.match(r"Aktuell bestätigtes Regime \(Stand Schlusskurs ([\d-]+)\): (\w+)", line)
         if m:
             info["stand"], info["state"] = m.group(1), m.group(2)
-        m = re.match(r"Heute vorn: (\S+) \| (.+?)\s*$", line)
-        if m:
-            info["target"] = (m.group(1), m.group(2))
-        m = re.match(r"Risk-Phase (?:mindestens )?seit ([\d-]+)", line)
-        if m:
-            info["phase_since"] = m.group(1)
         if line.startswith("[warn]"):
             info["warnings"].append(line)
+        if not line.startswith("PUSH|"):
+            continue
+        f = line.rstrip().split("|")[1:]
+        kind = f[0]
+        if kind in ("phase", "prev_phase"):
+            info[kind] = {"regime": f[1], "start": f[2], "days": int(f[3]), "from_history_start": f[4] == "1"}
+        elif kind == "signal":
+            pend = None
+            if f[6] != "-":
+                target, counts = f[6].split(":")
+                done, needed = counts.split("/")
+                pend = (target, int(done), int(needed))
+            op, th = _parse_condition(f[5])
+            info["signals"].append({"name": f[1], "unit": f[2], "state": f[3], "value": float(f[4]),
+                                    "op": op, "threshold": th, "pending": pend})
+        elif kind == "rules":
+            a_tip, b_tip, a_sma, b_sma = (int(x) for x in f[1:5])
+            info["rules"] = {"TIP": (a_tip, b_tip), "NDX": (a_sma, b_sma)}
+        elif kind == "held":
+            info["held"] = (f[1], f[2])
+        elif kind == "leader":
+            info["leader"] = (f[1], f[2], float(f[3]) if f[3] else None)
 
-    # Signal-Historie: Zeilen "DATUM | TIP-Mom  TIP best. | Abstand  SMA best. | Regime"
-    rows = []
-    for line in lines:
-        if re.match(r"^\d{4}-\d{2}-\d{2} \|", line):
-            parts = [p.strip() for p in line.split("|")]
-            if len(parts) == 4:
-                rows.append((parts[1].split()[0], parts[2].split()[0], parts[3]))
+    # Signal-Historie: Zeilen "DATUM | TIP-Mom  TIP best. | Abstand  SMA best. | Regime" -> Regime des Vortags
+    rows = [ln for ln in lines if re.match(r"^\d{4}-\d{2}-\d{2} \|", ln) and len(ln.split("|")) == 4]
     if not rows:
         raise ValueError("Signal-Historie in der Ausgabe nicht gefunden.")
-    info["tip"], info["gap"] = rows[-1][0], rows[-1][1]
     if len(rows) >= 2:
-        info["prev_state"] = rows[-2][2]
+        info["prev_state"] = rows[-2].split("|")[3].strip()
+    if info["phase"] is None or len(info["signals"]) != 2 or info["rules"] is None:
+        raise ValueError("Push-Daten (Zeilen 'PUSH|...') in der Ausgabe nicht gefunden - canary.py zu alt?")
     return info
+
+
+# ----------------------------------------------------------------------
+# Nachricht bauen
+# ----------------------------------------------------------------------
+def _signal_line(sig: dict) -> str:
+    unit = f" {sig['unit']}" if sig["unit"] else ""
+    head = f"{sig['name']}: {_fmt_pct(sig['value'])}{unit} · {sig['state']}"
+    pend = sig["pending"]
+    if pend is not None and pend[0] != sig["state"]:
+        where = (f"über {_fmt_threshold(sig['threshold'])}" if pend[0] == RISK
+                 else f"≤ {_fmt_threshold(sig['threshold'])}")
+        return f"{head}, Tag {pend[1]} von {pend[2]} {where}"
+    rel = ">" if sig["op"] == ">" else "≤"
+    return f"{head} (solange {rel} {_fmt_threshold(sig['threshold'])})"
+
+
+def _change_line(regime: str, signals: list[dict], rules: dict) -> str:
+    """Was das Regime wechseln würde."""
+    if regime == RISK:
+        carriers = [s for s in signals if s["state"] == RISK]
+        if len(carriers) >= 2:
+            return "DEFENSIVE erst, wenn beide Signale kippen"
+        if len(carriers) == 1:
+            name = carriers[0]["name"]
+            a = rules[name][0]
+            return (f"DEFENSIVE, sobald {name} kippt" if a == 1
+                    else f"DEFENSIVE, wenn {name} {a} Tage in Folge kippt")
+        return "DEFENSIVE, sobald kein Signal mehr RISK zeigt"
+
+    soon = [s for s in signals if s["pending"] is not None and s["pending"][0] == RISK
+            and s["pending"][2] - s["pending"][1] == 1]
+    if soon:
+        conds = " oder ".join(f"{s['name']} über {_fmt_threshold(s['threshold'])}" for s in soon)
+        return f"RISK morgen, wenn {conds} bleibt"
+    b = {s["name"]: rules[s["name"]][1] for s in signals}
+    if len(set(b.values())) == 1:
+        n = next(iter(b.values()))
+        return "RISK, sobald ein Signal kippt" if n == 1 else f"RISK, wenn ein Signal {n} Tage in Folge kippt"
+    detail = " oder ".join(f"{name} {n} Tage" for name, n in b.items())
+    return f"RISK, wenn ein Signal kippt ({detail} in Folge)"
 
 
 def _short_warning(line: str) -> str:
@@ -130,42 +214,46 @@ def _short_warning(line: str) -> str:
 def build_message(text: str) -> tuple[str, str, int]:
     """Gibt (Titel, Nachricht, Priorität 1-5) zurück."""
     info = parse_output(text)
-    if info["state"] is None:
-        raise ValueError("Regime in der Ausgabe nicht gefunden - Lauf unvollständig?")
-
-    if info["state"] not in REGIME_LABELS:
-        raise ValueError(f"Unbekanntes Regime in der Ausgabe: {info['state']!r}")
     regime = info["state"]
-    if regime == "RISK":
-        if info["target"] is None:
-            raise ValueError("Zeile 'Heute vorn' (Risk-Asset) in der Ausgabe nicht gefunden - Lauf unvollständig?")
-        asset_short, asset_full = info["target"]
-        headline = f"RISK: {asset_short}"
-        change_headline = f"Wechsel zu RISK: {asset_short}"
-        recommendation = asset_full
-    else:
-        headline = "DEFENSIVE: Tagesgeld"
-        change_headline = "Wechsel zu DEFENSIVE: Tagesgeld"
-        recommendation = "Tagesgeld"
+    if regime not in (RISK, DEFENSIVE):
+        raise ValueError(f"Regime in der Ausgabe nicht gefunden oder unbekannt: {regime!r}")
+    if regime == RISK and info["held"] is None:
+        raise ValueError("Gehaltenes Asset (PUSH|held) in der Ausgabe nicht gefunden - Lauf unvollständig?")
 
     closed = _market_closed(info, text)
-    changed = (not closed and info["prev_state"] is not None
-               and info["prev_state"] != regime)
+    changed = (not closed and info["prev_state"] is not None and info["prev_state"] != regime)
+
+    headline = f"RISK: {info['held'][0]}" if regime == RISK else "DEFENSIVE: Tagesgeld"
     if closed:
         title, priority = f"Börse zu: {headline}", 2
+    elif changed:
+        title, priority = f"Wechsel zu {headline}", 4
     else:
-        title = change_headline if changed else headline
-        priority = 4 if changed else 3
+        title, priority = headline, 3
 
-    lines = [f"TIP: {_fmt_pct(info['tip'])}",
-             f"SMA: {_fmt_pct(info['gap'])}",
-             f"Regime: {REGIME_LABELS[regime]}",
-             f"Empfehlung: {recommendation}"]
-    if regime == "RISK" and info["phase_since"] is not None:
-        lines.append(f"Risk-Phase seit: {_fmt_date(info['phase_since'])}")
-    lines.append(f"Stand: {_fmt_date(info['stand'])}"
-                 + (" (Börse geschlossen, keine neuen Kurse)" if closed else ""))
+    lines = []
+    prev = info["prev_phase"]
+    if changed and prev is not None:
+        span = _fmt_span(prev["start"], info["stand"])
+        if prev["from_history_start"]:
+            span = "mindestens " + span
+        lines.append(f"{PHASE_LABEL[prev['regime']]}-Phase beendet ({span}, {_days(prev['days'])})")
+    else:
+        ph = info["phase"]
+        since = ("seit mindestens " if ph["from_history_start"] else "seit ") + _fmt_date(ph["start"])
+        lines.append(f"{PHASE_LABEL[ph['regime']]} {since} ({_days(ph['days'])})")
 
+    lines += [_signal_line(s) for s in info["signals"]]
+    lines.append(_change_line(regime, info["signals"], info["rules"]))
+
+    if regime == RISK:
+        lines.append(f"{'Kaufen' if changed else 'Gehalten'}: {info['held'][1]}")
+        if info["leader"] is not None and not changed:
+            _, name, diff = info["leader"]
+            lines.append(f"Heute vorn: {name}"
+                         + (f" ({_fmt_threshold(diff).replace(' %', ' PP')} Momentum)" if diff is not None else ""))
+
+    lines.append(f"Stand: {_fmt_date(info['stand'])}" + (" (Börse geschlossen, keine neuen Kurse)" if closed else ""))
     lines += [_short_warning(w) for w in info["warnings"]]
 
     body = "\n".join(lines)
@@ -175,11 +263,17 @@ def build_message(text: str) -> tuple[str, str, int]:
     return title, body, priority
 
 
+# ----------------------------------------------------------------------
+# Senden
+# ----------------------------------------------------------------------
 def post(server: str, topic: str, title: str, body: str, priority: int) -> None:
+    """Veröffentlicht als JSON an die Server-Adresse (nicht an /<topic>), siehe ntfy-Doku "Publish as JSON"."""
+    payload = json.dumps({"topic": topic, "title": title, "message": body, "priority": priority},
+                         ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
-        f"{server.rstrip('/')}/{topic}",
-        data=body.encode("utf-8"),
-        headers={"Title": title, "Priority": str(priority)},
+        server.rstrip("/") + "/",
+        data=payload,
+        headers={"Content-Type": "application/json; charset=utf-8"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
