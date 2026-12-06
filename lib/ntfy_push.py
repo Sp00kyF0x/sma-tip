@@ -21,15 +21,12 @@ Nachricht:
             (Wochentag nach dem Cutoff, aber der letzte Kurs ist nicht von heute,
             z.B. US-Feiertag): Präfix "Börse zu: ", niedrige Priorität, kein
             "Wechsel zu" (ein damaliger Wechsel wurde schon gemeldet).
-  Inhalt:   - nur am Tag eines Wechsels: die beendete Phase mit Zeitraum und
-              Handelstagen
-            - je Signal (TIP, SMA) Wert und Zustand; der Wert ist der Abstand
+  Inhalt:   - je Signal (TIP, SMA) Wert und Zustand; der Wert ist der Abstand
               zur maßgeblichen Schwelle, die Grenze liegt also immer bei 0
               (TIP: Momentum; SMA: Abstand des Index zur SMA minus der Band-
               schwelle, bei RISK der Ausstiegs-, bei DEFENSIVE der Einstiegs-
-              schwelle); bei einem Wechsel im Aufbau "Tag 1 von 2", gemessen
+              schwelle); bei einem Wechsel im Aufbau "(Tag 1/2)", gemessen
               an der Schwelle des neuen Zustands (dort zählt der nächste Tag)
-            - was das Regime wechseln würde
             - bei RISK das gehaltene Asset (Wahl zum Phasenbeginn; am Tag des
               Wechsels "Kaufen:") und, falls heute ein anderer Kandidat vorn
               liegt, dieser mit seinem Vorsprung im Momentum
@@ -50,7 +47,6 @@ from zoneinfo import ZoneInfo
 
 MAX_BYTES = 3900
 RISK, DEFENSIVE = "RISK", "DEFENSIVE"
-PHASE_LABEL = {RISK: "Risk", DEFENSIVE: "Defensiv"}
 MINUS = "\u2212"
 
 
@@ -74,21 +70,6 @@ def _fmt_date(iso: str) -> str:
     return f"{d}.{m}.{y}"
 
 
-def _fmt_span(start_iso: str, end_iso: str) -> str:
-    """'12.03.–03.12.2026' (Jahr am Anfang nur, wenn es abweicht)."""
-    start, end = _fmt_date(start_iso), _fmt_date(end_iso)
-    if start_iso[:4] == end_iso[:4]:
-        start = start[:6]
-    return f"{start}\u2013{end}"
-
-
-def _days(n: int) -> str:
-    return f"{n} Handelstag" if n == 1 else f"{n} Handelstage"
-
-
-# ----------------------------------------------------------------------
-# Ausgabe von canary.py lesen
-# ----------------------------------------------------------------------
 def _run_date_ny(text: str) -> datetime:
     """Zeitpunkt des Laufs in New Yorker Zeit, gelesen aus der ersten Zeile von
     canary.py ("Aktuelle Zeit: 2026-11-26 22:06:00 (Berlin) / ..."), sonst jetzt."""
@@ -176,34 +157,8 @@ def _signal_line(sig: dict) -> str:
     head = f"{sig['name']}: {_fmt_pct(sig['value'] - sig['next_threshold'])} · {sig['state']}"
     pend = sig["pending"]
     if pend is not None and pend[0] != sig["state"]:
-        return f"{head}, Tag {pend[1]} von {pend[2]}"
+        return f"{head} (Tag {pend[1]}/{pend[2]})"
     return head
-
-
-def _change_line(regime: str, signals: list[dict], rules: dict) -> str:
-    """Was das Regime wechseln würde."""
-    if regime == RISK:
-        carriers = [s for s in signals if s["state"] == RISK]
-        if len(carriers) >= 2:
-            return "DEFENSIVE erst, wenn beide Signale kippen"
-        if len(carriers) == 1:
-            name = carriers[0]["name"]
-            a = rules[name][0]
-            return (f"DEFENSIVE, sobald {name} kippt" if a == 1
-                    else f"DEFENSIVE, wenn {name} {a} Tage in Folge kippt")
-        return "DEFENSIVE, sobald kein Signal mehr RISK zeigt"
-
-    soon = [s for s in signals if s["pending"] is not None and s["pending"][0] == RISK
-            and s["pending"][2] - s["pending"][1] == 1]
-    if soon:
-        conds = " oder ".join(f"{s['name']} über 0 %" for s in soon)
-        return f"RISK morgen, wenn {conds} bleibt"
-    b = {s["name"]: rules[s["name"]][1] for s in signals}
-    if len(set(b.values())) == 1:
-        n = next(iter(b.values()))
-        return "RISK, sobald ein Signal kippt" if n == 1 else f"RISK, wenn ein Signal {n} Tage in Folge kippt"
-    detail = " oder ".join(f"{name} {n} Tage" for name, n in b.items())
-    return f"RISK, wenn ein Signal kippt ({detail} in Folge)"
 
 
 def _short_warning(line: str) -> str:
@@ -236,16 +191,7 @@ def build_message(text: str) -> tuple[str, str, int]:
     else:
         title, priority = headline, 3
 
-    lines = []
-    prev = info["prev_phase"]
-    if changed and prev is not None:
-        span = _fmt_span(prev["start"], info["stand"])
-        if prev["from_history_start"]:
-            span = "mindestens " + span
-        lines.append(f"{PHASE_LABEL[prev['regime']]}-Phase beendet ({span}, {_days(prev['days'])})")
-
-    lines += [_signal_line(s) for s in info["signals"]]
-    lines.append(_change_line(regime, info["signals"], info["rules"]))
+    lines = [_signal_line(s) for s in info["signals"]]
 
     if regime == RISK:
         lines.append(f"{'Kaufen' if changed else 'Gehalten'}: {info['held'][1]}")
