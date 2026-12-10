@@ -1048,3 +1048,25 @@ def load_prices(ticker: str, start_date: pd.Timestamp,
     adj_close = df["Adj Close"].dropna()
     adj_close.name = ticker
     return drop_unsafe_todays_bar(adj_close, datetime.now(BERLIN_TZ))
+
+
+# ----------------------------------------------------------------------
+# Ausschüttungen der letzten Wochen (für die Selbstbereinigung in canary.py)
+# ----------------------------------------------------------------------
+def load_close_and_dividends(ticker: str, start_date: pd.Timestamp,
+                             query_end_date: pd.Timestamp) -> pd.DataFrame:
+    """Lädt für einen kurzen Zeitraum den unbereinigten Schlusskurs ("Close")
+    und die von Yahoo gelisteten Ausschüttungen ("Dividends", Betrag am
+    Ex-Tag, sonst 0). Ein einzelner Abruf ohne Abgleich und ohne Cache;
+    gedacht nur für die Prüfung, ob Yahoo eine gelistete Ausschüttung schon
+    in "Adj Close" eingerechnet hat (siehe canary.self_adjust_distributions())."""
+    df = yf.Ticker(ticker).history(start=start_date, end=query_end_date + pd.Timedelta(days=1),
+                                   auto_adjust=False, actions=True)
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    if df.index.tz is not None:
+        df.index = df.index.tz_localize(None)
+    df.index = df.index.normalize()
+    if "Dividends" not in df.columns:
+        df["Dividends"] = 0.0
+    return df[["Close", "Dividends"]]
