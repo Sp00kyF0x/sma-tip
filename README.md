@@ -139,6 +139,14 @@ Zustands: Nach einem ersten Schluss über +2,0 % reicht am zweiten Tag ein Schlu
 Bestätigungsfilter). Weil die Schwelle mit dem Zustand wechselt, springt der SMA-Wert dabei, auch wenn sich der Index
 kaum bewegt.
 Liegt heute ein anderer Kandidat vorn, steht er mit seinem Vorsprung im Momentum dabei (nur zur Information).
+
+TIP-Ausschüttungen: Yahoo listet eine Ausschüttung meist am Ex-Tag, rechnet sie aber manchmal erst Tage später in den
+angepassten Schlusskurs ein. Bis dahin wäre das TIP-Momentum um etwa die Ausschüttungsrendite zu niedrig (im Dezember
+2026 rund 0,7 Prozentpunkte über eine Woche). `canary.py` prüft deshalb die Ausschüttungen der letzten 45 Tage und
+bereinigt die Kurse vor dem Ex-Tag selbst, wenn Yahoo das noch nicht getan hat (nur für den Lauf, nichts wird
+gespeichert). Das steht als `[info]`-Zeile im Protokoll, die Push-Nachricht bleibt unverändert. Eine Ausschüttung,
+die Yahoo noch gar nicht listet, wird nicht erkannt.
+
 Beispiel:
 
 ```
@@ -411,7 +419,7 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 | Datei | Zweck |
 |---|---|
 | `strategie.toml` | **Zentrale Strategie-Parameter:** Ticker, Lookbacks, Whipsaw-Filter (a/b), SMA-Länge, Band. Gilt für alle Skripte und wird von `lib/parameter.py` geprüft. Bewusst getrennt: die Risk-Kandidaten (`canary.py`) sowie Kosten und Steuern (`backtest.py`). |
-| `canary.py` | **Live-Signal:** berechnet TIP-Momentum und SMA-Signal mit Band, kombiniert sie zum Regime und wählt bei RISK den Kandidaten zum Phasenbeginn. Gibt Signal-Historie, Empfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Kandidatenliste `RISK_TICKERS`. |
+| `canary.py` | **Live-Signal:** berechnet TIP-Momentum und SMA-Signal mit Band, kombiniert sie zum Regime und wählt bei RISK den Kandidaten zum Phasenbeginn. Rechnet von Yahoo gelistete, aber noch nicht eingerechnete TIP-Ausschüttungen selbst ein. Gibt Signal-Historie, Empfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Kandidatenliste `RISK_TICKERS`. |
 | `backtest.py` | **Backtest** mit synthetischem S&P 500 (1x und 2x), Tagesgeld, Spreads und deutscher Steuerlogik (abschaltbar über `APPLY_CAPITAL_GAINS_TAX` und `APPLY_VORABPAUSCHALE`, Hebelwährung über `LEVER_CURRENCY`). Vergleicht SMA-TIP, TIP und SMA mit Buy & Hold; Ausgabe unter `ergebnisse/backtest/`. |
 | `stats.py` | **Depotauswertung:** liest CSV-Exporte der eigenen Käufe und Verkäufe (`stats/*.csv`), berechnet Rendite und vergleicht mit Buy & Hold inklusive Vorabpauschale. Format siehe `docs/example.csv` (`date;action;ticker;shares;sum`, Semikolon, Dezimalkomma). |
 | `lib/parameter.py` | Liest und prüft `strategie.toml`. |

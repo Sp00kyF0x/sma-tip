@@ -180,6 +180,7 @@ from lib.yf_data import (
     NEW_YORK_TZ,
     SAFE_EVALUATION_TIME_NY,
     compute_query_end_date,
+    load_close_and_dividends,
     load_prices,
 )
 
@@ -249,6 +250,13 @@ WARMUP_CALENDAR_DAYS = int(TRADING_DAYS_NEEDED * CALENDAR_DAYS_PER_TRADING_DAY) 
 REGIME_HISTORY_YEARS = 10
 REGIME_HISTORY_CALENDAR_DAYS = WARMUP_CALENDAR_DAYS + int(REGIME_HISTORY_YEARS * 365.25)
 
+# Selbstbereinigung von Ausschüttungen des Canary-Assets: Yahoo listet eine
+# Ausschüttung oft schon am Ex-Tag, rechnet sie aber manchmal erst Tage später
+# in "Adj Close" ein. Bis dahin wäre das Momentum um etwa die Ausschüttungs-
+# rendite zu niedrig. Geprüft werden Ex-Tage der letzten
+# DISTRIBUTION_CHECK_DAYS Kalendertage (siehe self_adjust_distributions()).
+DISTRIBUTION_CHECK_DAYS = 45
+
 # Stufe 2: Die Kandidaten werden ab dem Auswahltag minus dieser Einlaufzeit
 # geladen (252 Handelstage für das 13612U plus Puffer, in Kalendertage).
 CANDIDATE_WARMUP_CALENDAR_DAYS = int((LOOKBACK_DAYS[-1] + 1) * CALENDAR_DAYS_PER_TRADING_DAY) + 30
@@ -268,6 +276,57 @@ def load_ticker(ticker: str, start_date: pd.Timestamp, query_end_date: pd.Timest
     unfertigen heutigen Kurses)."""
     safe, dropped = load_prices(ticker, start_date, query_end_date)
     return {"ticker": ticker, "prices": safe, "dropped_today": dropped}
+
+
+def self_adjust_distributions(prices: pd.Series, ticker: str,
+                              query_end_date: pd.Timestamp) -> tuple[pd.Series, list[tuple[pd.Timestamp, float]]]:
+    """Rechnet Ausschüttungen selbst in die Adj-Close-Reihe `prices` ein, die
+    Yahoo schon listet, aber noch nicht eingerechnet hat.
+
+    Yahoo bereinigt bei einer Ausschüttung D mit Ex-Tag x alle Kurse VOR x mit
+    dem Faktor f = 1 - D / Close(Vortag). Ob das schon geschehen ist, zeigt das
+    Verhältnis Adj Close / Close am Vortag gegenüber dem Ex-Tag: eingerechnet
+    ist es um f kleiner, sonst gleich. Liegt das Verhältnis näher an 1 als an f,
+    werden die Kurse vor x hier mit f multipliziert (nur für diesen Lauf, nichts
+    wird gespeichert). Der Close kommt aus einem eigenen, kurzen Abruf; er wird
+    von Ausschüttungen nicht verändert, der Vergleich mit der eigenen Reihe ist
+    daher unabhängig davon, welchen Stand Yahoo bei jenem Abruf hatte.
+
+    Nicht gelistete Ausschüttungen erkennt das nicht (keine Warnung). Scheitert
+    der Abruf, bleibt die Reihe unverändert ([info]-Zeile). Gibt (Reihe, Liste
+    der selbst eingerechneten (Ex-Tag, Betrag)) zurück."""
+    start = query_end_date - pd.Timedelta(days=DISTRIBUTION_CHECK_DAYS + 10)
+    try:
+        actions = load_close_and_dividends(ticker, start, query_end_date)
+    except Exception as exc:  # Prüfung ist eine Ergänzung, das Signal bleibt gültig
+        print(f"[info] {ALL_TICKER_NAMES[ticker]}: Ausschüttungen nicht abrufbar ({exc}) - "
+              f"keine Prüfung auf fehlende Bereinigung.")
+        return prices, []
+
+    dividends = actions["Dividends"]
+    dividends = dividends[(dividends > 0)
+                          & (dividends.index >= query_end_date - pd.Timedelta(days=DISTRIBUTION_CHECK_DAYS))]
+    adjusted = prices.copy()
+    done: list[tuple[pd.Timestamp, float]] = []
+    for ex_date, amount in dividends.items():
+        pos = prices.index.searchsorted(ex_date)
+        if pos == 0 or pos >= len(prices) or prices.index[pos] != ex_date:
+            continue  # Ex-Tag (noch) nicht in der Reihe oder kein Vortag
+        prev_date = prices.index[pos - 1]
+        if prev_date not in actions.index or ex_date not in actions.index:
+            continue
+        close_prev, close_ex = actions.at[prev_date, "Close"], actions.at[ex_date, "Close"]
+        if not (close_prev > 0 and close_ex > 0) or not amount < close_prev:
+            continue
+        factor = 1.0 - amount / close_prev
+        ratio = (prices.iloc[pos - 1] / close_prev) / (prices.iloc[pos] / close_ex)
+        if abs(ratio - 1.0) < abs(ratio - factor):
+            adjusted.iloc[:pos] *= factor
+            done.append((ex_date, float(amount)))
+            print(f"[info] {ALL_TICKER_NAMES[ticker]}: Ausschüttung vom {ex_date.date()} "
+                  f"({amount:.4f} je Anteil) ist bei Yahoo gelistet, aber noch nicht im Adj Close "
+                  f"eingerechnet - Kurse davor selbst bereinigt (Faktor {factor:.5f}).")
+    return adjusted, done
 
 
 # ----------------------------------------------------------------------
@@ -552,6 +611,8 @@ def main() -> None:
         if d["dropped_today"]:
             print(f"[info] {ALL_TICKER_NAMES[t]}: heutiger (unfertiger) Kurs verworfen, "
                   f"letzter berücksichtigter Handelstag: {d['prices'].index[-1].date()}")
+    canary["prices"], _ = self_adjust_distributions(
+        canary["prices"], CANARY_TICKER, query_end_date)
     print()
 
     master_calendar = canary["prices"].index
