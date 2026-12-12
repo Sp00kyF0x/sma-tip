@@ -307,8 +307,7 @@ def self_adjust_distributions(prices: pd.Series, ticker: str,
     try:
         actions = load_close_and_dividends(ticker, start, query_end_date)
     except Exception as exc:
-        print(f"[warn] Datenquelle {name}: Yahoo-Kurse für die Ausschüttungsprüfung nicht abrufbar "
-              f"({exc}) - keine Prüfung auf fehlende Bereinigung.")
+        print(f"[warn] Datenquelle {name}: Yahoo nicht erreichbar, Ausschüttungen nicht geprüft.")
         return prices, []
 
     yahoo = {pd.Timestamp(d).normalize(): float(a)
@@ -316,14 +315,14 @@ def self_adjust_distributions(prices: pd.Series, ticker: str,
     try:
         ish_raw, ish_note = fetch_distributions()
         if ish_note:
-            print(f"[warn] Datenquelle {name}: {ish_note}.")
+            print(f"[warn] Datenquelle {name}: iShares nicht erreichbar, Stand vom "
+                  f"{ish_note:%d.%m.} verwendet.")
         else:
             print(f"[ok]       {name}: iShares-Ausschüttungen gelesen (neueste Zeile "
                   f"{max(ish_raw)}, {len(ish_raw)} Zeilen).")
         ish_all = {pd.Timestamp(d): a for d, a in ish_raw.items() if pd.Timestamp(d) >= cutoff}
     except ISharesError as exc:
-        print(f"[warn] Datenquelle {name}: iShares-Ausschüttungen nicht verfügbar ({exc}) - "
-              f"nur die Yahoo-Liste wird verwendet.")
+        print(f"[warn] Datenquelle {name}: iShares nicht verfügbar, nur Yahoo verwendet.")
         ish_all = None
 
     events: dict[pd.Timestamp, float] = {}
@@ -335,14 +334,11 @@ def self_adjust_distributions(prices: pd.Series, ticker: str,
                 events[d] = a
         for d, y in yahoo.items():
             if d in ish_all and ish_all[d] == 0:
-                print(f"[warn] Datenquelle {name}: Yahoo nennt Ausschüttung vom {d.date()} "
-                      f"({y:.4f}), iShares nennt 0 - iShares gilt.")
+                print(f"[warn] Datenquelle {name}: Konflikt {d:%d.%m.}, iShares 0, Yahoo {y:.2f}.")
             elif d in ish_all and abs(ish_all[d] - y) >= 0.0005:
-                print(f"[warn] Datenquelle {name}: Betrag vom {d.date()} bei iShares "
-                      f"{ish_all[d]:.6f}, bei Yahoo {y:.4f} - iShares gilt.")
+                print(f"[warn] Datenquelle {name}: Betrag {d:%d.%m.} abweichend, iShares gilt.")
             elif d not in ish_all:
-                print(f"[warn] Datenquelle {name}: Yahoo nennt Ausschüttung vom {d.date()} "
-                      f"({y:.4f}), iShares nicht - Yahoo-Betrag wird verwendet.")
+                print(f"[warn] Datenquelle {name}: Ausschüttung {d:%d.%m.} nur bei Yahoo.")
                 events[d] = y
 
     close_index = actions.index.normalize()
