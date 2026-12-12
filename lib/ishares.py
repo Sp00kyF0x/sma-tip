@@ -144,10 +144,10 @@ def parse_distributions(raw: bytes) -> dict[dt.date, float]:
     return out
 
 
-def fetch_distributions(path: str | None = None, today: dt.date | None = None) -> tuple[dict[dt.date, float], str | None]:
+def fetch_distributions(path: str | None = None, today: dt.date | None = None) -> tuple[dict[dt.date, float], dt.date | None]:
     """Holt die Ausschüttungen (oder liest eine lokale Datei) und prüft die Aktualität: die neueste Zeile darf
-    nicht älter als MAX_AGE_DAYS sein. Gibt (Ausschüttungen, Hinweis) zurück. Der Hinweis ist None, wenn der
-    Abruf gelungen ist; sonst steht darin, dass der letzte gespeicherte Stand verwendet wurde (mit Datum).
+    nicht älter als MAX_AGE_DAYS sein. Gibt (Ausschüttungen, Stand) zurück. Der Stand ist None, wenn der
+    Abruf gelungen ist; sonst das Datum der neuesten Zeile des gespeicherten Standes, der verwendet wurde.
     Ohne Abruf und ohne Cache wird ISharesError ausgelöst. Der Cache ändert sich nur bei einem gelungenen Abruf."""
     today = today or dt.date.today()
     if path:
@@ -168,8 +168,7 @@ def fetch_distributions(path: str | None = None, today: dt.date | None = None) -
         try:
             dist = parse_distributions(CACHE_FILE.read_bytes())
             _check_fresh(dist, today)
-            return dist, (f"iShares nicht abrufbar ({reason}) - letzter gespeicherter Stand "
-                          f"mit neuester Zeile vom {max(dist)} verwendet")
+            return dist, max(dist)   # Hinweis: Datum des gespeicherten Standes
         except ISharesError as cache_exc:
             reason = f"{reason}; Cache unbrauchbar: {cache_exc}"
     raise ISharesError(reason)
