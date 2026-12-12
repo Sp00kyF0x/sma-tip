@@ -183,6 +183,7 @@ from lib.yf_data import (
     load_close_and_dividends,
     load_prices,
 )
+from lib.ishares import ISharesError, fetch_distributions
 
 # ----------------------------------------------------------------------
 # Konfiguration
@@ -281,41 +282,84 @@ def load_ticker(ticker: str, start_date: pd.Timestamp, query_end_date: pd.Timest
 def self_adjust_distributions(prices: pd.Series, ticker: str,
                               query_end_date: pd.Timestamp) -> tuple[pd.Series, list[tuple[pd.Timestamp, float]]]:
     """Rechnet Ausschüttungen selbst in die Adj-Close-Reihe `prices` ein, die
-    Yahoo schon listet, aber noch nicht eingerechnet hat.
+    schon gelistet, aber noch nicht eingerechnet sind.
+
+    Quellen: iShares (Fondsdatei, Blatt "Distributions") ist die Hauptquelle für
+    die Beträge, Yahoo (Dividenden) ergänzt. Bei Konflikt gelten die iShares-
+    Beträge, Abweichungen werden als Datenquellen-Warnung gemeldet:
+      - beide nennen den Ex-Tag, Betrag gleich (bis auf Yahoo-Rundung): ok
+      - nur iShares nennt eine Ausschüttung: übernehmen
+      - nur Yahoo nennt eine Ausschüttung: übernehmen, [warn]
+      - iShares nennt 0, Yahoo einen Betrag: iShares gilt, [warn]
+      - iShares nicht lesbar oder veraltet: nur Yahoo, [warn]
 
     Yahoo bereinigt bei einer Ausschüttung D mit Ex-Tag x alle Kurse VOR x mit
     dem Faktor f = 1 - D / Close(Vortag). Ob das schon geschehen ist, zeigt das
     Verhältnis Adj Close / Close am Vortag gegenüber dem Ex-Tag: eingerechnet
     ist es um f kleiner, sonst gleich. Liegt das Verhältnis näher an 1 als an f,
     werden die Kurse vor x hier mit f multipliziert (nur für diesen Lauf, nichts
-    wird gespeichert). Der Close kommt aus einem eigenen, kurzen Abruf; er wird
-    von Ausschüttungen nicht verändert, der Vergleich mit der eigenen Reihe ist
-    daher unabhängig davon, welchen Stand Yahoo bei jenem Abruf hatte.
-
-    Nicht gelistete Ausschüttungen erkennt das nicht (keine Warnung). Scheitert
-    der Abruf, bleibt die Reihe unverändert ([info]-Zeile). Gibt (Reihe, Liste
-    der selbst eingerechneten (Ex-Tag, Betrag)) zurück."""
-    start = query_end_date - pd.Timedelta(days=DISTRIBUTION_CHECK_DAYS + 10)
+    wird gespeichert). Gibt (Reihe, Liste der selbst eingerechneten (Ex-Tag,
+    Betrag)) zurück. Warnungen beginnen mit "[warn] Datenquelle", damit die
+    Push-Nachricht sie erkennt."""
+    name = ALL_TICKER_NAMES[ticker]
+    cutoff = query_end_date - pd.Timedelta(days=DISTRIBUTION_CHECK_DAYS)
+    start = cutoff - pd.Timedelta(days=10)
     try:
         actions = load_close_and_dividends(ticker, start, query_end_date)
-    except Exception as exc:  # Prüfung ist eine Ergänzung, das Signal bleibt gültig
-        print(f"[info] {ALL_TICKER_NAMES[ticker]}: Ausschüttungen nicht abrufbar ({exc}) - "
-              f"keine Prüfung auf fehlende Bereinigung.")
+    except Exception as exc:
+        print(f"[warn] Datenquelle {name}: Yahoo-Kurse für die Ausschüttungsprüfung nicht abrufbar "
+              f"({exc}) - keine Prüfung auf fehlende Bereinigung.")
         return prices, []
 
-    dividends = actions["Dividends"]
-    dividends = dividends[(dividends > 0)
-                          & (dividends.index >= query_end_date - pd.Timedelta(days=DISTRIBUTION_CHECK_DAYS))]
+    yahoo = {pd.Timestamp(d).normalize(): float(a)
+             for d, a in actions["Dividends"].items() if a > 0 and pd.Timestamp(d) >= cutoff}
+    try:
+        ish_raw, ish_note = fetch_distributions()
+        if ish_note:
+            print(f"[warn] Datenquelle {name}: {ish_note}.")
+        else:
+            print(f"[ok]       {name}: iShares-Ausschüttungen gelesen (neueste Zeile "
+                  f"{max(ish_raw)}, {len(ish_raw)} Zeilen).")
+        ish_all = {pd.Timestamp(d): a for d, a in ish_raw.items() if pd.Timestamp(d) >= cutoff}
+    except ISharesError as exc:
+        print(f"[warn] Datenquelle {name}: iShares-Ausschüttungen nicht verfügbar ({exc}) - "
+              f"nur die Yahoo-Liste wird verwendet.")
+        ish_all = None
+
+    events: dict[pd.Timestamp, float] = {}
+    if ish_all is None:
+        events = dict(yahoo)
+    else:
+        for d, a in ish_all.items():
+            if a > 0:
+                events[d] = a
+        for d, y in yahoo.items():
+            if d in ish_all and ish_all[d] == 0:
+                print(f"[warn] Datenquelle {name}: Yahoo nennt Ausschüttung vom {d.date()} "
+                      f"({y:.4f}), iShares nennt 0 - iShares gilt.")
+            elif d in ish_all and abs(ish_all[d] - y) >= 0.0005:
+                print(f"[warn] Datenquelle {name}: Betrag vom {d.date()} bei iShares "
+                      f"{ish_all[d]:.6f}, bei Yahoo {y:.4f} - iShares gilt.")
+            elif d not in ish_all:
+                print(f"[warn] Datenquelle {name}: Yahoo nennt Ausschüttung vom {d.date()} "
+                      f"({y:.4f}), iShares nicht - Yahoo-Betrag wird verwendet.")
+                events[d] = y
+
+    close_index = actions.index.normalize()
+    close_map = pd.Series(actions["Close"].values, index=close_index)
     adjusted = prices.copy()
     done: list[tuple[pd.Timestamp, float]] = []
-    for ex_date, amount in dividends.items():
+    for ex_date in sorted(events):
+        amount = events[ex_date]
+        if ex_date < cutoff:
+            continue
         pos = prices.index.searchsorted(ex_date)
         if pos == 0 or pos >= len(prices) or prices.index[pos] != ex_date:
             continue  # Ex-Tag (noch) nicht in der Reihe oder kein Vortag
         prev_date = prices.index[pos - 1]
-        if prev_date not in actions.index or ex_date not in actions.index:
+        if prev_date not in close_map.index or ex_date not in close_map.index:
             continue
-        close_prev, close_ex = actions.at[prev_date, "Close"], actions.at[ex_date, "Close"]
+        close_prev, close_ex = close_map[prev_date], close_map[ex_date]
         if not (close_prev > 0 and close_ex > 0) or not amount < close_prev:
             continue
         factor = 1.0 - amount / close_prev
@@ -323,8 +367,8 @@ def self_adjust_distributions(prices: pd.Series, ticker: str,
         if abs(ratio - 1.0) < abs(ratio - factor):
             adjusted.iloc[:pos] *= factor
             done.append((ex_date, float(amount)))
-            print(f"[info] {ALL_TICKER_NAMES[ticker]}: Ausschüttung vom {ex_date.date()} "
-                  f"({amount:.4f} je Anteil) ist bei Yahoo gelistet, aber noch nicht im Adj Close "
+            print(f"[info] {name}: Ausschüttung vom {ex_date.date()} "
+                  f"({amount:.4f} je Anteil) ist noch nicht im Adj Close "
                   f"eingerechnet - Kurse davor selbst bereinigt (Faktor {factor:.5f}).")
     return adjusted, done
 

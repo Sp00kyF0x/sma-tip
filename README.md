@@ -143,9 +143,12 @@ Liegt heute ein anderer Kandidat vorn, steht er mit seinem Vorsprung im Momentum
 TIP-Ausschüttungen: Yahoo listet eine Ausschüttung meist am Ex-Tag, rechnet sie aber manchmal erst Tage später in den
 angepassten Schlusskurs ein. Bis dahin wäre das TIP-Momentum um etwa die Ausschüttungsrendite zu niedrig (im Dezember
 2026 rund 0,7 Prozentpunkte über eine Woche). `canary.py` prüft deshalb die Ausschüttungen der letzten 45 Tage und
-bereinigt die Kurse vor dem Ex-Tag selbst, wenn Yahoo das noch nicht getan hat (nur für den Lauf, nichts wird
-gespeichert). Das steht als `[info]`-Zeile im Protokoll, die Push-Nachricht bleibt unverändert. Eine Ausschüttung,
-die Yahoo noch gar nicht listet, wird nicht erkannt.
+bereinigt die Kurse vor dem Ex-Tag selbst, wenn sie noch nicht eingerechnet sind (nur für den Lauf, nichts wird
+gespeichert). Die Beträge kommen bei jedem Lauf direkt von iShares (`lib/ishares.py`, Blatt „Distributions“ der
+Fondsdatei), Yahoo ergänzt. Stimmen beide Quellen nicht überein, gelten die iShares-Beträge. Abweichungen,
+Ausfälle und unlesbare Dateien erscheinen als Datenquellen-Warnung: Die Push-Nachricht hat dann die Priorität 4 und
+den Titel „Datenquelle prüfen“. Die Bereinigung selbst steht als `[info]`-Zeile im Protokoll. Eine Ausschüttung, die
+weder iShares noch Yahoo listet, wird nicht erkannt.
 
 Beispiel:
 
@@ -419,12 +422,13 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 | Datei | Zweck |
 |---|---|
 | `strategie.toml` | **Zentrale Strategie-Parameter:** Ticker, Lookbacks, Whipsaw-Filter (a/b), SMA-Länge, Band. Gilt für alle Skripte und wird von `lib/parameter.py` geprüft. Bewusst getrennt: die Risk-Kandidaten (`canary.py`) sowie Kosten und Steuern (`backtest.py`). |
-| `canary.py` | **Live-Signal:** berechnet TIP-Momentum und SMA-Signal mit Band, kombiniert sie zum Regime und wählt bei RISK den Kandidaten zum Phasenbeginn. Rechnet von Yahoo gelistete, aber noch nicht eingerechnete TIP-Ausschüttungen selbst ein. Gibt Signal-Historie, Empfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Kandidatenliste `RISK_TICKERS`. |
+| `canary.py` | **Live-Signal:** berechnet TIP-Momentum und SMA-Signal mit Band, kombiniert sie zum Regime und wählt bei RISK den Kandidaten zum Phasenbeginn. Rechnet Ausschüttungen (iShares, Yahoo als Ergänzung), die noch nicht eingerechnet sind, selbst ein. Gibt Signal-Historie, Empfehlung und die Band-Schwellen für den nächsten Schlusskurs aus. Enthält die Kandidatenliste `RISK_TICKERS`. |
 | `backtest.py` | **Backtest** mit synthetischem S&P 500 (1x und 2x), Tagesgeld, Spreads und deutscher Steuerlogik (abschaltbar über `APPLY_CAPITAL_GAINS_TAX` und `APPLY_VORABPAUSCHALE`, Hebelwährung über `LEVER_CURRENCY`). Vergleicht SMA-TIP, TIP und SMA mit Buy & Hold; Ausgabe unter `ergebnisse/backtest/`. |
 | `stats.py` | **Depotauswertung:** liest CSV-Exporte der eigenen Käufe und Verkäufe (`stats/*.csv`), berechnet Rendite und vergleicht mit Buy & Hold inklusive Vorabpauschale. Format siehe `docs/example.csv` (`date;action;ticker;shares;sum`, Semikolon, Dezimalkomma). |
 | `lib/parameter.py` | Liest und prüft `strategie.toml`. |
 | `lib/band.py` | SMA-Rohsignal mit Band, eine gemeinsame Umsetzung für Live-Signal und Backtest. |
 | `lib/pfade.py` | Zentrale Ordner (`daten/`, `ergebnisse/`), unabhängig vom Startverzeichnis; übernimmt einen alten Cache-Ordner `yf_data/` einmalig nach `daten/`. |
+| `lib/ishares.py` | Ausschüttungen des TIP direkt von iShares: lädt die Fondsdatei über drei Wege (Python, Browser-Kopfzeilen, curl) in zwei Durchgängen, liest das Blatt „Distributions“ (das Format ist fehlerhaft und wird deshalb per Muster gelesen) und prüft Kopfzeile, Zeilenzahl und Aktualität. Ist der Abruf nicht möglich, wird der letzte gespeicherte Stand aus `daten/` verwendet, mit Datenquellen-Warnung. |
 | `lib/yf_data.py` | Kursdaten über yfinance mit Konsens-Abfrage, Vollständigkeitsprüfung, Lückenfüllung aus bekannten Werten (`daten/`) und Korrektur von Kurssprüngen. Kein Kurs-Cache, damit rückwirkende Korrekturen von Yahoo ankommen. |
 | `lib/fred_data.py` | Zinsreihen von FRED (`ECBDFR`, `DFF`) mit Cache in `daten/`. Ruft über mehrere Wege ab (verschiedene Kopfzeilen, notfalls das Programm curl), weil FRED hinter einem Bot-Schutz liegt. |
 | `lib/ntfy_push.py` | Liest die Ausgabe von `canary.py` (Zeilen `PUSH\|...`) und schickt eine kurze Push-Nachricht über [ntfy](https://ntfy.sh), als JSON, damit Umlaute ankommen: „RISK: <gehaltener Ticker>“ oder „DEFENSIVE: Tagesgeld“. Ein Regimewechsel erhöht die Priorität. Läuft im Workflow. |
