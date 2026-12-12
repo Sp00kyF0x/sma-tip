@@ -190,6 +190,9 @@ def build_message(text: str) -> tuple[str, str, int]:
         title, priority = f"Wechsel zu {headline}", 4
     else:
         title, priority = headline, 3
+    source_problem = any(w.startswith("[warn] Datenquelle") for w in info["warnings"])
+    if source_problem:  # Datenquellen-Probleme immer deutlich melden, auch an Börsenfeiertagen
+        title, priority = f"Datenquelle prüfen: {headline}", 4
 
     lines = [_signal_line(s) for s in info["signals"]]
 
