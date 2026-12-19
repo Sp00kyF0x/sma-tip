@@ -1,7 +1,7 @@
 name: TIP-Canary
 
-# Gestartet wird der Workflow von außen (cron-job.org, werktags 22:17 Uhr
-# deutscher Zeit) oder von Hand ("Run workflow"). Es gibt bewusst keinen
+# Gestartet wird der Workflow von außen (cron-job.org, werktags 16:05 Uhr
+# New Yorker Zeit) oder von Hand ("Run workflow"). Es gibt bewusst keinen
 # eigenen Zeitplan in GitHub: Die Zeiten dort sind nur in UTC angebbar und
 # werden von GitHub oft stark verzögert.
 on:
