@@ -171,16 +171,21 @@ class Model:
         self.eval_hi = pd.Timestamp(hi) if hi else self.calendar[-1]
 
     def run(self, x: float, y: float) -> dict:
+        # Band nur für diese Zelle setzen und danach die Werte aus backtest.py wiederherstellen - sonst laufen
+        # spätere backtest.py-Aufrufe im selben Prozess (readme_grafiken.py) ohne Band.
+        old_band = (bt.TREND_BAND_EXIT_PCT, bt.TREND_BAND_ENTRY_PCT)
         bt.TREND_BAND_EXIT_PCT, bt.TREND_BAND_ENTRY_PCT = x, y
-        if self.canary is not None:
-            pos = bt.backtest_tip_canary(self.canary, self.risky, self.trend, mode=MODE)["daily_position"]
-            pos = pos.reindex(self.calendar)
-        else:
-            sig = bt.trend_signal_position(self.trend, bt.TREND_SMA_DAYS, bt.TREND_CONFIRMATION_A,
-                                           bt.TREND_CONFIRMATION_B)
-            risk = bt.signal_to_master_calendar(sig, self.calendar) == "RISK"
-            pos = pd.Series(np.where(risk, "RISK", "CASH"), index=self.calendar, dtype=object)
-        bt.TREND_BAND_EXIT_PCT = bt.TREND_BAND_ENTRY_PCT = 0.0
+        try:
+            if self.canary is not None:
+                pos = bt.backtest_tip_canary(self.canary, self.risky, self.trend, mode=MODE)["daily_position"]
+                pos = pos.reindex(self.calendar)
+            else:
+                sig = bt.trend_signal_position(self.trend, bt.TREND_SMA_DAYS, bt.TREND_CONFIRMATION_A,
+                                               bt.TREND_CONFIRMATION_B)
+                risk = bt.signal_to_master_calendar(sig, self.calendar) == "RISK"
+                pos = pd.Series(np.where(risk, "RISK", "CASH"), index=self.calendar, dtype=object)
+        finally:
+            bt.TREND_BAND_EXIT_PCT, bt.TREND_BAND_ENTRY_PCT = old_band
         eq, *_ = bt.apply_taxes(pos, {"RISK": self.returns}, tax_rate_by_position=self.tax,
                                 vorabpauschale_faktor_by_position=self.vp, spread_by_position=self.spread,
                                 cash_return=self.cash, apply_capital_gains_tax=APPLY_TAXES,
