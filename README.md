@@ -19,8 +19,9 @@ oder Tagesgeld gehalten werden soll. Das Repository enthält
 
 ![2x: SMA-TIP, TIP, SMA und Buy & Hold nach Steuern, darunter der Drawdown von SMA-TIP und TIP](docs/img/vergleich_2x.png)
 
-- Mit einem 2x gehebelten S&P 500 kam SMA-TIP von Dezember 2004 bis November 2026 nach deutschen Steuern auf
-  **23,0 % CAGR** gegenüber 17,2 % bei Buy & Hold, bei einem Max. Drawdown von −59 % statt −82 %.
+- Mit einem 2x gehebelten S&P 500 kam SMA-TIP von Dezember 2004 bis Dezember 2026 nach deutschen Steuern auf
+  **23,0 % CAGR** gegenüber 17,4 % bei Buy & Hold (16,3 %, wenn Buy & Hold am Ende verkauft und den aufgeschobenen
+  Gewinn versteuert), bei einem Max. Drawdown von −59 % statt −82 %.
 - SMA-TIP wechselt nur rund **2-mal pro Jahr** zwischen Aktien-ETF und Tagesgeld. Das ist der Hauptgrund, warum es
   unter der deutschen Abgeltungsteuer klar vor dem reinen TIP-Signal liegt (19,6 %, rund 6 Wechsel pro Jahr).
   Vor Steuern liegen beide fast gleichauf.
@@ -162,7 +163,7 @@ SMA: +1,64 % · DEFENSIVE (Tag 1/2)
 
 ## Ergebnisse des Backtests
 
-Quelle: `backtest.py`, Zeitraum 7. Dezember 2004 (erstes TIP-Signal) bis 27. November 2026.
+Quelle: `backtest.py`, Zeitraum 7. Dezember 2004 (erstes TIP-Signal) bis 18. Dezember 2026.
 Das Risk-Asset ist ein synthetischer S&P 500 aus `SPY` in EUR, 2x mit Hebel in EUR wie `18MF.DE` bzw. 1x wie `SXR8.DE`
 (Kalibrierung siehe [unten](#kalibrierung-des-hebel-modells)). Risk-off-Phasen als Tagesgeld, Spreads modelliert.
 „Nach Steuern“ heißt: Abgeltungsteuer bei jedem Verkauf (nach 30 % Teilfreistellung) und Vorabpauschale;
@@ -170,18 +171,21 @@ Das Risk-Asset ist ein synthetischer S&P 500 aus `SPY` in EUR, 2x mit Hebel in E
 
 ### Übersicht
 
-| | CAGR nach Steuern | CAGR vor Steuern | Steuerlast | Max. Drawdown | Sortino | Wechsel pro Jahr |
-|---|---|---|---|---|---|---|
-| **2x SMA-TIP** | **23,0 %** | 26,9 % | −3,9 PP | −59,0 % | 1,11 | 2,0 |
-| 2x TIP | 19,6 % | 25,1 % | −5,5 PP | −58,4 % | 1,04 | 6,3 |
-| 2x B&H | 17,2 % | 17,4 % | −0,2 PP | −81,7 % | 0,85 | – |
-| 2x SMA | 12,8 % | 16,3 % | −3,5 PP | −54,5 % | 0,81 | 3,5 |
-| **1x SMA-TIP** | **12,7 %** | 15,1 % | −2,4 PP | −32,3 % | 1,10 | 2,0 |
-| 1x TIP | 11,1 % | 14,2 % | −3,1 PP | −31,7 % | 1,07 | 6,3 |
-| 1x B&H | 11,1 % | 11,4 % | −0,3 PP | −51,4 % | 0,90 | – |
-| 1x SMA | 7,5 % | 9,6 % | −2,1 PP | −28,5 % | 0,84 | 3,5 |
+| | CAGR nach Steuern | nach Verkauf am Ende | CAGR vor Steuern | Steuerlast | Max. Drawdown | Sortino | Wechsel pro Jahr |
+|---|---|---|---|---|---|---|---|
+| **2x SMA-TIP** | **23,0 %** | 23,0 % | 26,8 % | −3,8 PP | −59,0 % | 1,11 | 2,0 |
+| 2x TIP | 19,6 % | 19,6 % | 25,1 % | −5,5 PP | −58,4 % | 1,04 | 6,3 |
+| 2x B&H | 17,4 % | 16,3 % | 17,5 % | −0,1 PP | −81,7 % | 0,85 | – |
+| 2x SMA | 12,7 % | 12,7 % | 16,3 % | −3,6 PP | −54,5 % | 0,81 | 3,5 |
+| **1x SMA-TIP** | **12,6 %** | 12,6 % | 15,1 % | −2,5 PP | −32,3 % | 1,10 | 2,0 |
+| 1x B&H | 11,2 % | 10,4 % | 11,5 % | −0,3 PP | −51,4 % | 0,90 | – |
+| 1x TIP | 11,1 % | 11,1 % | 14,1 % | −3,0 PP | −31,7 % | 1,07 | 6,3 |
+| 1x SMA | 7,5 % | 7,5 % | 9,6 % | −2,1 PP | −28,5 % | 0,84 | 3,5 |
 
-Max. Drawdown und Sortino jeweils nach Steuern. Sortino = annualisierte Rendite geteilt durch die Abwärtsschwankung (nur
+„Nach Verkauf am Ende“: CAGR nach einem Verkauf am letzten Tag, also mit der Steuer auf alle noch nicht versteuerten
+Gewinne. Sie unterscheidet sich hier nur bei Buy & Hold, weil die drei Strategien am Ende im Tagesgeld stehen (Verkauf
+am 4. November 2026, Gewinne versteuert). Die Steuerlast ist die Differenz ohne Verkauf am Ende (siehe
+[Steuern](#warum-die-steuern-den-unterschied-machen)). Max. Drawdown und Sortino jeweils nach Steuern. Sortino = annualisierte Rendite geteilt durch die Abwärtsschwankung (nur
 Tage mit Verlust zählen als Risiko). Er passt besser zu einer Strategie, die gezielt Verluste vermeiden will, als der
 Sharpe-Wert, der auch Aufwärtsschwankungen bestraft (der steht weiter in der Ausgabe von `backtest.py`).
 Ein Wechsel ist ein Übergang Aktien-ETF ↔ Tagesgeld; jeder zweite Wechsel ist ein Verkauf.
@@ -193,26 +197,30 @@ darunter der Drawdown von SMA-TIP und TIP; grün hinterlegt die Risk-Phasen, rot
 
 - **Wo der Vorsprung entsteht:** In 11 von 23 Kalenderjahren (2004 und 2026 angebrochen) sind SMA-TIP und Buy & Hold
   identisch, weil SMA-TIP durchgehend investiert war. Die Unterschiede kommen aus wenigen Phasen: 2008 (+23 PP gegenüber
-  B&H), 2009 (+19), 2016 (+41), 2018 (+17), 2020 (+40) und 2022 (+32). Am deutlichsten ist das 2008/09 zu sehen:
+  B&H), 2009 (+15), 2016 (+33), 2018 (+17), 2020 (+26) und 2022 (+32). Am deutlichsten ist das 2008/09 zu sehen:
   Buy & Hold fällt auf rund ein Drittel des Startwerts, SMA-TIP auf rund 70 %.
-- **Wo er verloren geht:** In Erholungen nach einem Fehlsignal liegt Buy & Hold vorn, am deutlichsten 2019 (−13 PP)
-  und 2023 (−17 PP).
+- **Wo er verloren geht:** In Erholungen nach einem Fehlsignal liegt Buy & Hold vorn, am deutlichsten 2019 (−10 PP)
+  und 2023 (−16 PP).
+- Die Jahreswerte sind nach Steuern auf Liquidationsbasis gerechnet (Einstand 1.1., gedachter Verkauf am Jahresende,
+  siehe [Modellannahmen](#modellannahmen-des-backtests)). So zählt die Steuer im Jahr, in dem der Gewinn entsteht, und nicht erst
+  im Jahr eines Verkaufs.
 - **Drawdown:** Der größte Verlust von SMA-TIP (−59 %) fällt in die Finanzkrise 2008, als TIP und Trend erst spät
   gemeinsam drehten. Schnelle Crashs wie im März 2020 oder April 2025 treffen auch SMA-TIP fast voll (rund −40 %), weil
   die Signale erst nach dem Absturz drehen. Schützen kann die Strategie vor allem in längeren Abwärtsphasen wie 2008/09
   und 2022.
 - **TIP allein** verläuft vor Steuern fast gleich (siehe [Steuern](#warum-die-steuern-den-unterschied-machen)), zahlt
   aber bei rund 6 Wechseln pro Jahr deutlich mehr Steuern.
-- **SMA allein** liegt mit 12,8 % klar unter Buy & Hold: Es verpasst die frühen Erholungen (siehe
+- **SMA allein** liegt mit 12,7 % klar unter Buy & Hold: Es verpasst die frühen Erholungen (siehe
   [Zusammenwirken](#wie-die-zwei-signale-zusammenwirken)).
 
 ### 1x ungehebelt
 
 ![1x: SMA-TIP, TIP, SMA und Buy & Hold nach Steuern, darunter der Drawdown von SMA-TIP und TIP](docs/img/vergleich_1x.png)
 
-- Ohne Hebel ist der Vorsprung kleiner: SMA-TIP 12,7 % gegen 11,1 % bei Buy & Hold. Der Drawdown halbiert sich aber
-  fast (−32 % statt −51 %), der Sortino steigt von 0,90 auf 1,10.
-- Das reine TIP-Signal landet nach Steuern auf dem Niveau von Buy & Hold, vor Steuern liegt es knapp hinter SMA-TIP.
+- Ohne Hebel ist der Vorsprung kleiner: SMA-TIP 12,6 % gegen 11,2 % bei Buy & Hold (10,4 % nach Verkauf am Ende).
+  Der Drawdown halbiert sich aber fast (−32 % statt −51 %), der Sortino steigt von 0,90 auf 1,10.
+- Das reine TIP-Signal landet nach Steuern auf dem Niveau von Buy & Hold (11,1 %; nach Verkauf am Ende liegt
+  Buy & Hold dahinter), vor Steuern liegt es 1 PP hinter SMA-TIP.
 - Der Hebel verstärkt beides: die vermiedenen Verluste in Krisen und die Kosten jedes Fehlsignals. Deshalb ist der
   Vorsprung von SMA-TIP mit 2x deutlich größer.
 
@@ -224,17 +232,20 @@ In Deutschland wird ein Kursgewinn erst beim Verkauf besteuert (Abgeltungsteuer 
 Teilfreistellung also rund 18,5 % des Gewinns). Wer selten verkauft, lässt die Steuer länger im Depot arbeiten
 (Steuerstundung). Dazu kommt jährlich die Vorabpauschale, die aber klein ist.
 
-- **SMA-TIP gegen TIP:** Vor Steuern liegen beide nah beieinander (2x: 26,9 % gegen 25,1 %, Sortino beide 1,27;
-  1x: 15,1 % gegen 14,2 %). Nach Steuern **verdoppelt** sich der Abstand fast (2x: 3,4 statt 1,8 PP; 1x: 1,6 statt
-  0,9 PP). TIP verkauft rund dreimal so oft und verliert dadurch 5,5 PP CAGR an Steuern, SMA-TIP nur 3,9 PP. Der Hauptvorteil
+- **SMA-TIP gegen TIP:** Vor Steuern liegen beide nah beieinander (2x: 26,8 % gegen 25,1 %, Sortino beide 1,27;
+  1x: 15,1 % gegen 14,1 %). Nach Steuern wächst der Abstand deutlich (2x: 3,4 statt 1,7 PP, also doppelt so groß;
+  1x: 1,5 statt 1,0 PP). TIP verkauft rund dreimal so oft und verliert dadurch 5,5 PP CAGR an Steuern, SMA-TIP nur 3,8 PP. Der Hauptvorteil
   der Kombination gegenüber TIP allein ist also nicht ein besseres Timing, sondern die geringere Zahl an Verkäufen.
 - **SMA-TIP gegen Buy & Hold:** Hier wirkt es umgekehrt. Buy & Hold verkauft nie und zahlt im Backtest nur die
-  Vorabpauschale (−0,2 bis −0,3 PP). Der Vorsprung von SMA-TIP schrumpft mit Steuern deshalb von 9,5 auf 5,8 PP (2x)
-  bzw. von 3,7 auf 1,6 PP (1x). Er bleibt aber in beiden Fällen klar, bei deutlich kleinerem Drawdown.
-- **Endbewertung:** Der Backtest bewertet das Depot am Ende ohne Verkauf. Bei Buy & Hold steckt darin der gesamte
-  Gewinn seit 2004 als noch nicht versteuerte Reserve; ein Verkauf am Ende würde die CAGR von 2x Buy & Hold grob um
-  1 PP senken. Bei SMA-TIP fiele nur Steuer auf den Gewinn seit dem letzten Wiedereinstieg an. Der Vergleich ist
-  insofern für Buy & Hold eher günstig.
+  Vorabpauschale (−0,1 bis −0,3 PP). Der Vorsprung von SMA-TIP schrumpft mit Steuern deshalb von 9,3 auf 5,6 PP (2x)
+  bzw. von 3,6 auf 1,4 PP (1x). Er bleibt aber in beiden Fällen klar, bei deutlich kleinerem Drawdown.
+- **Endbewertung:** Die Kennzahlen bewerten das Depot am Ende ohne Verkauf. Bei Buy & Hold steckt darin der gesamte
+  Gewinn seit 2004 als noch nicht versteuerte Reserve; bei SMA-TIP nur der Gewinn seit dem letzten Wiedereinstieg (zum
+  Stichtag keiner, weil SMA-TIP im Tagesgeld steht). Nach einem Verkauf am Ende fällt 2x Buy & Hold von 17,4 % auf
+  16,3 %, 1x von 11,2 % auf 10,4 %; der Vorsprung von SMA-TIP wächst auf 6,7 bzw. 2,2 PP. Beide Werte sind Grenzen:
+  Wer nie verkauft, behält den Stundungsvorteil ganz; wer alles auf einmal verkauft, verliert ihn ganz. Eine
+  schrittweise Entnahme liegt dazwischen (beim Teilverkauf gelten in Deutschland die ältesten Anteile als zuerst
+  verkauft, bei Buy & Hold also die mit den höchsten Gewinnen).
 
 Für ein Depot ohne laufende Besteuerung (etwa ein steuerlich gefördertes Altersvorsorgedepot) zeigt die Spalte
 „vor Steuern“ das passende Bild: SMA-TIP und TIP sind dort fast gleichwertig, der Abstand zu Buy & Hold ist größer.
@@ -242,9 +253,9 @@ Für ein Depot ohne laufende Besteuerung (etwa ein steuerlich gefördertes Alter
 ### Sensitivität: Hebel in USD
 
 Mit Hebel in USD (wie `DBPG.DE`, Wechselkurs wirkt einfach statt doppelt, Finanzierung zum US-Zins) erreicht 2x SMA-TIP
-21,6 % gegen 14,9 % bei Buy & Hold (+6,7 PP, Max. Drawdown −57 % gegen −83 %). Die Hebelwährung verschiebt vor allem
-einzelne Jahre (etwa 2020: +53 statt +40 PP gegenüber Buy & Hold); der Vorsprung bleibt in derselben Größenordnung wie
-im Hauptfall (+5,8 PP). Spreads spielen bei rund 2 Wechseln pro Jahr praktisch keine Rolle.
+21,5 % gegen 15,0 % bei Buy & Hold (+6,5 PP, Max. Drawdown −57 % gegen −83 %). Die Hebelwährung verschiebt vor allem
+einzelne Jahre (etwa 2020: +37 statt +26 PP, 2016: +26 statt +33 PP gegenüber Buy & Hold); der Vorsprung bleibt in
+derselben Größenordnung wie im Hauptfall (+5,6 PP). Spreads spielen bei rund 2 Wechseln pro Jahr praktisch keine Rolle.
 
 ---
 
@@ -435,7 +446,7 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
 | `analyse/kalibrierung_hebel.py` | **Kalibrierung** des Hebel-Modells: schätzt aus echten ETFs gegen SPY fixe Kosten, Zinsdurchleitung, Hebelwährung und Xetra-Zeitversatz. Ausgabe unter `ergebnisse/kalibrierung/`. |
 | `analyse/plateau_band.py` | Raster über Ausstiegs- und Einstiegsschwelle des Bandes: Hybrid oder reine SMA, Modell wie `backtest.py` oder USD ab 1993, mit oder ohne Steuern. Ausgabe unter `ergebnisse/plateau_band/`. |
 | `analyse/ereignisse_band.py` | Zerlegt den Band-Vorteil der reinen SMA-Strategie in einzelne Ereignisse (Vorzeichentest, Vorsprung ohne die besten Ereignisse). Ausgabe unter `ergebnisse/ereignisse_band/`. |
-| `analyse/readme_grafiken.py` | Erzeugt alle Grafiken dieser README außer der Kalibrierung neu: Band-Analysen sowie `backtest.py` mit und ohne Steuern, daraus auch `steuerwirkung.png`. Nennt am Ende die Ergebnistexte zum Abgleich der Zahlen. |
+| `analyse/readme_grafiken.py` | Erzeugt alle Grafiken dieser README außer der Kalibrierung neu: Band-Analysen sowie `backtest.py` mit und ohne Steuern, daraus auch `steuerwirkung.png`, zusätzlich die Sensitivität mit Hebel in USD (`ergebnisse/backtest_usd/`). Sammelt alle Zahlen für den README-Text in `ergebnisse/readme/readme_zahlen.md`. |
 | `.github/workflows/canary.yml` | GitHub-Actions-Workflow: installiert Pakete, führt `canary.py` aus, sendet den Push (`lib/ntfy_push.py`) und meldet Fehler. Wird extern gestartet (siehe Einrichtung). |
 | `requirements.txt` | Festgelegte Paketversionen. `yfinance` ist bewusst nur nach unten begrenzt, weil Yahoo seine Schnittstelle regelmäßig ändert. Python 3.11 oder neuer (für `strategie.toml`). |
 
@@ -450,11 +461,15 @@ stats/                             eigene Depot-CSVs für stats.py (privat, nich
   **2x, Sensitivität (USD-Hebel wie `DBPG.DE`):** 1,58 % fix + US-Zins (`DFF`). Herleitung siehe
   [Kalibrierung](#kalibrierung-des-hebel-modells).
 - **Steuern:** 26,375 % Kapitalertragsteuer auf realisierte Gewinne nach Teilfreistellung (30 % bei Aktienfonds),
-  Vorabpauschale (Basiszins 2,5 %) zum Jahresende. Strategie und Buy & Hold nutzen dasselbe Steuermodell. Das Depot wird
-  am Ende ohne Verkauf bewertet (aufgeschobene Steuer bleibt unberücksichtigt).
-- **Jahrestabelle:** Jedes Jahr ist isoliert gerechnet (Steuerbasis 1.1., Kapitalertragsteuer nur auf Gewinne seit
-  Jahresbeginn, Vorabpauschale enthalten). „Gesamt (echt)“ und „Durchschnitt p. a. (echt)“ beruhen auf dem
-  durchgehenden Verlauf und enthalten die volle Steuerlast.
+  Vorabpauschale zum Jahresende (Basisertrag 70 % eines festen Basiszinses von 2,5 %, bereits versteuerte
+  Vorabpauschalen mindern den späteren Veräußerungsgewinn). Strategie und Buy & Hold nutzen dasselbe Steuermodell.
+  Die Kennzahlen bewerten das Depot am Ende ohne Verkauf; die Spalte „CAGR n.V.“ zeigt zusätzlich die CAGR nach einem
+  Verkauf am letzten Tag (halber Spread, Steuer auf alle noch nicht versteuerten Gewinne).
+- **Jahrestabelle:** Jedes Jahr ist isoliert auf Liquidationsbasis gerechnet: Einstand am 1.1., gedachter Verkauf am
+  letzten Handelstag des Jahres (halber Spread, Steuer auf den Jahresgewinn, Vorabpauschale angerechnet). So zählt jeder
+  Gewinn im Jahr seiner Entstehung, egal ob die Strategie in dem Jahr verkauft hat; Strategie und Buy & Hold sind damit
+  Jahr für Jahr vergleichbar. „Gesamt“ und „Durchschnitt p. a.“ beruhen auf dem durchgehenden Verlauf mit einem Verkauf
+  am letzten Tag.
 - **Spread:** Bei jedem Wechsel fällt die Hälfte des Geld-Brief-Spreads der verkauften und der gekauften Position an.
   Startwerte (voller Spread): 1x-ETF 0,05 %, 2x-ETF 0,20 %, Tagesgeld 0. Steuerlich wirkt er wie
   real (der Verkaufsabschlag mindert den Gewinn). `SPREAD_SCALE` skaliert alle Werte (0 = aus).

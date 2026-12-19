@@ -294,10 +294,17 @@ def capital_gains_tax_rate_for_ticker(ticker: str) -> float:
     return ABGELTUNGSTEUER_BASISSATZ * (1.0 - _teilfreistellung(ticker))
 
 
+# Gesetzlicher Faktor für den Basisertrag der Vorabpauschale (§ 18 Abs. 1 InvStG): 70 % des Basiszinses, für alle
+# Fondsarten gleich. Die Teilfreistellung wirkt NICHT hier, sondern über den Steuersatz
+# (capital_gains_tax_rate_for_ticker()). Bei Aktienfonds (30 % Teilfreistellung) ergab die frühere Formel
+# "1 - Teilfreistellung" zufällig denselben Wert 0,7; bei anderen Fondsarten wäre sie falsch.
+VORABPAUSCHALE_BASISERTRAG_FAKTOR = 0.7
+
+
 def vorabpauschale_faktor_for_ticker(ticker: str) -> float:
-    """Faktor (1 - Teilfreistellung), mit dem der Vorabpauschale-
-    Basisertrag für `ticker` multipliziert wird (siehe apply_taxes())."""
-    return 1.0 - _teilfreistellung(ticker)
+    """Faktor, mit dem der Basisertrag der Vorabpauschale berechnet wird (siehe apply_taxes()): gesetzlich 0,7 für
+    alle Fondsarten. `ticker` bleibt als Parameter erhalten, damit Aufrufer unverändert funktionieren."""
+    return VORABPAUSCHALE_BASISERTRAG_FAKTOR
 
 
 # Spread (Geld-Brief-Spanne): Skalierer auf alle "spread"-Angaben in
@@ -571,6 +578,7 @@ def apply_taxes(daily_position: pd.Series,
                  basiszins: float = BASISZINS,
                  apply_capital_gains_tax: bool | None = None,
                  apply_vorabpauschale: bool | None = None,
+                 return_state: bool = False,
                  spread_by_position: dict[str, float] | None = None,
                  cash_return: pd.Series | None = None,
                  ) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
@@ -603,8 +611,9 @@ def apply_taxes(daily_position: pd.Series,
        Steuer aus. "Gewinn" = Depotwert beim Wechsel minus Depotwert
        beim letzten Kauf/Wechsel in diese Position (inkl. ggf. bereits
        versteuerter Vorabpauschale-Beträge, siehe unten). Ein finaler
-       Verkauf am Ende des Backtest-Zeitraums wird NICHT besteuert
-       (Annahme: Position wird darüber hinaus weitergehalten).
+       Verkauf am Ende des Backtest-Zeitraums wird hier NICHT besteuert
+       (Annahme: Position wird darüber hinaus weitergehalten); den Wert
+       nach einem Verkauf liefert liquidation_value().
 
     2) Vorabpauschale (siehe https://de.wikipedia.org/wiki/Vorabpauschale):
        Wird fällig für die Wertpapier-Position, die am Jahresende
@@ -614,12 +623,13 @@ def apply_taxes(daily_position: pd.Series,
        abgezogen (real am ersten Werktag des Folgejahres), sodass sie
        in der Jahresrendite des Jahres steht, auf das sie sich bezieht. Vereinfachte Berechnung:
            Basisertrag = Wert zu Beginn der Haltedauer im betroffenen
-                         Jahr * Basiszins * (1 - Teilfreistellung dieser
-                         Position) * (volle Haltemonate im Jahr / 12)
+                         Jahr * Basiszins * 0,7 (gesetzlicher Faktor,
+                         siehe VORABPAUSCHALE_BASISERTRAG_FAKTOR)
+                         * (volle Haltemonate im Jahr / 12)
            Vorabpauschale = max(0, min(Basisertrag, tatsächlicher
                                         Wertzuwachs im Jahr))
        Die Vorabpauschale wird mit demselben, positionsindividuellen
-       Steuersatz besteuert wie reguläre Kapitalerträge und mindert
+       Steuersatz (nach Teilfreistellung) besteuert wie reguläre Kapitalerträge und mindert
        direkt den Depotwert. Der besteuerte Betrag erhöht gleichzeitig
        die Anschaffungskosten (cost_basis), damit er bei einem
        späteren Verkauf/Wechsel nicht nochmals versteuert wird.
@@ -669,6 +679,10 @@ def apply_taxes(daily_position: pd.Series,
       spread_cost_paid        - am jeweiligen Tag durch den Spread
                                  verlorener Betrag (Wechsel)
 
+    Mit return_state=True kommt als fünfter Wert ein dict hinzu: "cost_basis" (Anschaffungskosten je Tag am
+    Tagesende, inkl. bereits versteuerter Vorabpauschalen) und "position" - damit lässt sich der Wert nach
+    einem Verkauf an jedem Tag bestimmen (siehe liquidation_value()).
+
     Ohne Angabe gelten APPLY_CAPITAL_GAINS_TAX / APPLY_VORABPAUSCHALE zum Zeitpunkt
     des Aufrufs (so können andere Skripte den Steuermodus vor main() umstellen).
     """
@@ -697,6 +711,7 @@ def apply_taxes(daily_position: pd.Series,
     capital_gains_tax_paid = np.zeros(len(dates))
     vorabpauschale_tax_paid = np.zeros(len(dates))
     spread_cost_paid = np.zeros(len(dates))
+    cost_basis_end = np.zeros(len(dates))
     half_spread = {k: 0.5 * v for k, v in (spread_by_position or {}).items()}
 
     current_equity = 1.0
@@ -762,12 +777,36 @@ def apply_taxes(daily_position: pd.Series,
             value_at_year_start = current_equity
 
         equity_after_tax[i] = current_equity
+        cost_basis_end[i] = cost_basis
         prev_position = pos
 
-    return (pd.Series(equity_after_tax, index=dates),
-            pd.Series(capital_gains_tax_paid, index=dates),
-            pd.Series(vorabpauschale_tax_paid, index=dates),
-            pd.Series(spread_cost_paid, index=dates))
+    out = (pd.Series(equity_after_tax, index=dates),
+           pd.Series(capital_gains_tax_paid, index=dates),
+           pd.Series(vorabpauschale_tax_paid, index=dates),
+           pd.Series(spread_cost_paid, index=dates))
+    if return_state:
+        return out + ({"cost_basis": pd.Series(cost_basis_end, index=dates), "position": daily_position},)
+    return out
+
+
+def liquidation_value(value: float, cost_basis: float, position: str,
+                      returns_by_position: dict[str, pd.Series],
+                      tax_rate_by_position: dict[str, float],
+                      spread_by_position: dict[str, float] | None = None,
+                      apply_capital_gains_tax: bool | None = None) -> float:
+    """Depotwert nach einem Verkauf: bei einer Wertpapier-Position (Schlüssel in `returns_by_position`) zuerst der
+    halbe Spread, dann Kapitalertragsteuer auf den Gewinn über die Anschaffungskosten (`cost_basis` aus
+    apply_taxes(return_state=True), enthält bereits versteuerte Vorabpauschalen, die so nicht doppelt besteuert
+    werden). Tagesgeld (jede andere Position) ist schon versteuert und bleibt unverändert."""
+    if position not in returns_by_position:
+        return float(value)
+    if apply_capital_gains_tax is None:
+        apply_capital_gains_tax = APPLY_CAPITAL_GAINS_TAX
+    v = float(value) * (1.0 - 0.5 * (spread_by_position or {}).get(position, 0.0))
+    gain = v - float(cost_basis)
+    if apply_capital_gains_tax and gain > 0:
+        v -= gain * tax_rate_by_position[position]
+    return v
 
 
 # ----------------------------------------------------------------------
@@ -938,6 +977,22 @@ def buy_and_hold_after_tax(adj_close: pd.Series, ticker: str,
     return equity_after_tax / equity_after_tax.iloc[0]
 
 
+def buy_and_hold_liquidated_end(adj_close: pd.Series, ticker: str, start_date: pd.Timestamp) -> float:
+    """Wert von Buy & Hold nach einem Verkauf am letzten Tag (halber Spread, Kapitalertragsteuer auf den gesamten
+    noch nicht versteuerten Gewinn, bereits versteuerte Vorabpauschalen angerechnet), relativ zum Startwert wie
+    buy_and_hold_after_tax()."""
+    returns = _buy_and_hold_returns(adj_close, start_date)
+    daily_position = pd.Series("RISK", index=returns.index)
+    tax = {"RISK": capital_gains_tax_rate_for_ticker(ticker)}
+    spread = {"RISK": spread_for_ticker(ticker)}
+    eq, _, _, _, state = apply_taxes(
+        daily_position, {"RISK": returns}, tax_rate_by_position=tax,
+        vorabpauschale_faktor_by_position={"RISK": vorabpauschale_faktor_for_ticker(ticker)},
+        return_state=True)
+    return liquidation_value(eq.iloc[-1], state["cost_basis"].iloc[-1], "RISK", {"RISK": returns}, tax,
+                             spread) / eq.iloc[0]
+
+
 # ----------------------------------------------------------------------
 # Performance-Kennzahlen
 # ----------------------------------------------------------------------
@@ -1003,14 +1058,13 @@ def isolated_yearly_returns(daily_position: pd.Series,
                             spread_by_position: dict[str, float] | None = None,
                             cash_return: pd.Series | None = None,
                             ) -> dict[int, float]:
-    """Rendite je Kalenderjahr NACH Steuern, jedes Jahr ISOLIERT gerechnet:
-    als hätte man erst am 1.1. des Jahres mit dem Investieren begonnen
-    (Anschaffungskosten = Wert am 1.1.). Kapitalertragsteuer fällt nur auf
-    Gewinne an, die seit dem 1.1. entstanden sind (Positionswechsel im Jahr);
-    die Vorabpauschale des Jahres ist enthalten (Abzug am letzten Handelstag
-    des Jahres, siehe apply_taxes()). Steuer auf Gewinne aus früheren Jahren
-    taucht in der Jahresrendite NICHT auf - sie steckt nur in der echten
-    Gesamtrendite (Differenz = "Steuerverschiebung").
+    """Rendite je Kalenderjahr NACH Steuern auf LIQUIDATIONSBASIS, jedes Jahr ISOLIERT gerechnet:
+    als hätte man am 1.1. mit dem Investieren begonnen (Anschaffungskosten = Wert am 1.1.) und am letzten
+    Handelstag des Jahres alles verkauft. Versteuert wird also jeder Gewinn des Jahres, egal ob er durch
+    einen Wechsel im Jahr oder erst durch den gedachten Verkauf am Jahresende realisiert wird; die
+    Vorabpauschale des Jahres ist enthalten und wird beim Verkauf angerechnet (siehe liquidation_value()),
+    beim Verkauf fällt der halbe Spread an. So hängt die Jahresrendite nicht davon ab, ob eine Strategie
+    zufällig in diesem Jahr verkauft hat (Steuerstundung) - Strategie und Buy & Hold sind vergleichbar.
 
     Das erste Jahr der Reihe startet mit dem Wert nach
     dem ersten Handelstag. Zur Berechnung des Vorabpauschale-Abzugs am
@@ -1025,10 +1079,12 @@ def isolated_yearly_returns(daily_position: pd.Series,
         stop = min(last + 2, len(dates))        # + erster Handelstag des Folgejahres
         pos = daily_position.iloc[first:stop]
         rets = {k: v.loc[pos.index[0]:pos.index[-1]] for k, v in returns_by_position.items()}
-        eq, _, _, _ = apply_taxes(pos, rets, tax_rate_by_position, vorabpauschale_faktor_by_position,
-                                  spread_by_position=spread_by_position,
-                                  cash_return=cash_return)
-        end_eq = float(eq.iloc[last - first])
+        eq, _, _, _, state = apply_taxes(pos, rets, tax_rate_by_position, vorabpauschale_faktor_by_position,
+                                         spread_by_position=spread_by_position,
+                                         cash_return=cash_return, return_state=True)
+        k = last - first
+        end_eq = liquidation_value(eq.iloc[k], state["cost_basis"].iloc[k], pos.iloc[k], rets,
+                                   tax_rate_by_position, spread_by_position)
         start_eq = float(eq.iloc[0]) if int(y) == first_year else 1.0
         result[int(y)] = end_eq / start_eq - 1.0
     return result
@@ -1043,7 +1099,8 @@ def buy_and_hold_yearly_returns(adj_close: pd.Series, ticker: str,
     return isolated_yearly_returns(
         daily_position, {"RISK": returns},
         {"RISK": capital_gains_tax_rate_for_ticker(ticker)},
-        {"RISK": vorabpauschale_faktor_for_ticker(ticker)})
+        {"RISK": vorabpauschale_faktor_for_ticker(ticker)},
+        spread_by_position={"RISK": spread_for_ticker(ticker)})     # Spread nur beim gedachten Verkauf
 
 
 # Unterhalb dieser Rendite-Differenz (0,05 Prozentpunkte) gilt ein Jahr als
@@ -1063,7 +1120,9 @@ def _signed_pct(v: float) -> str:
 def format_yearly_comparison_table(canary_equity: pd.Series, bh_equity: pd.Series,
                                     name: str,
                                     canary_year_returns: dict[int, float],
-                                    bh_year_returns: dict[int, float]) -> str:
+                                    bh_year_returns: dict[int, float],
+                                    canary_liquidated_end: float | None = None,
+                                    bh_liquidated_end: float | None = None) -> str:
     """Listet pro Kalenderjahr zunächst die Rendite der Strategie
     (`name`-Rend.) und Buy&Hold (B&H-Rend.) selbst, gefolgt von deren
     DIFFERENZ (Δ Rendite = Strategie minus Buy&Hold), plus einer
@@ -1096,9 +1155,12 @@ def format_yearly_comparison_table(canary_equity: pd.Series, bh_equity: pd.Serie
     aussagekräftig wäre.
 
     Die Jahreswerte (`canary_year_returns`/`bh_year_returns`, siehe
-    isolated_yearly_returns()) sind ISOLIERT gerechnet (Steuerbasis jeweils
-    der 1.1.); sie ergeben nicht die Gesamtrendite, und ein Erklärtext unter
-    der Tabelle weist darauf hin."""
+    isolated_yearly_returns()) sind ISOLIERT auf Liquidationsbasis gerechnet
+    (Steuerbasis jeweils der 1.1., gedachter Verkauf am Jahresende). Passend
+    dazu beruhen "Gesamt" und "Durchschnitt p.a." auf dem Wert nach einem
+    Verkauf am letzten Tag (`canary_liquidated_end`/`bh_liquidated_end`,
+    relativ zum Startwert); ohne diese Angaben auf dem Depotwert ohne Verkauf.
+    Ein Erklärtext unter der Tabelle weist darauf hin."""
     years = sorted(set(canary_year_returns) & set(bh_year_returns))
     W = 26     # Breite der ersten Spalte (längstes Label: "Durchschnitt p.a. (echt)")
 
@@ -1132,10 +1194,16 @@ def format_yearly_comparison_table(canary_equity: pd.Series, bh_equity: pd.Serie
     # nicht die Summe der Jahreswerte.
     tip_total = performance_stats(canary_equity)
     bh_total = performance_stats(bh_equity)
+    liquidated = canary_liquidated_end is not None and bh_liquidated_end is not None
+    if liquidated:
+        tip_total["Rendite"] = canary_liquidated_end - 1.0
+        bh_total["Rendite"] = bh_liquidated_end - 1.0
     total_d_return = tip_total["Rendite"] - bh_total["Rendite"]
+    total_label = "Gesamt (nach Verkauf)" if liquidated else "Gesamt (echt)"
+    avg_label = "Durchschnitt p.a. (n.V.)" if liquidated else "Durchschnitt p.a. (echt)"
 
     lines.append("-" * len(header))
-    lines.append(f"  {'Gesamt (echt)':<{W}}"
+    lines.append(f"  {total_label:<{W}}"
                   f"{_fmt_pct(tip_total['Rendite']):>14}{_fmt_pct(bh_total['Rendite']):>14}"
                   f"{_fmt_pct(total_d_return):>16}"
                   f"{f'{n_tip} {name} / {n_bh} B&H' + (f' / {n_tie} =' if n_tie else ''):>28}")
@@ -1146,18 +1214,25 @@ def format_yearly_comparison_table(canary_equity: pd.Series, bh_equity: pd.Serie
     cagr_tip = (1.0 + tip_total["Rendite"]) ** (1.0 / n_years) - 1.0
     cagr_bh = (1.0 + bh_total["Rendite"]) ** (1.0 / n_years) - 1.0
     if years:
-        lines.append(f"  {'Durchschnitt p.a. (echt)':<{W}}"
+        lines.append(f"  {avg_label:<{W}}"
                       f"{_fmt_pct(cagr_tip):>14}{_fmt_pct(cagr_bh):>14}"
                       f"{_fmt_pct(cagr_tip - cagr_bh):>16}")
     lines.append("")
     if not (APPLY_CAPITAL_GAINS_TAX or APPLY_VORABPAUSCHALE):
         return "\n".join(lines)
-    lines.append(
-        "  Die Jahreswerte sind isoliert gerechnet: Steuerbasis jeweils der 1.1. (Kapitalertragsteuer nur\n"
-        "  auf Gewinne seit Jahresbeginn, Vorabpauschale des Jahres enthalten). Sie ergeben deshalb nicht\n"
-        "  die Gesamtrendite. \"Gesamt (echt)\" und \"Durchschnitt p.a. (echt)\" (jährliche Wachstumsrate,\n"
-        "  CAGR) beruhen auf dem durchgehenden Verlauf nach Steuern und enthalten auch die Steuer auf\n"
-        "  Gewinne aus früheren Jahren.")
+    if liquidated:
+        lines.append(
+            "  Die Jahreswerte sind isoliert und auf Liquidationsbasis gerechnet: Einstand am 1.1., gedachter\n"
+            "  Verkauf am letzten Handelstag des Jahres (halber Spread, Steuer auf den Jahresgewinn, Vorabpauschale\n"
+            "  angerechnet). So zählt jeder Gewinn im Jahr seiner Entstehung, egal ob verkauft wurde - Strategie und\n"
+            "  Buy & Hold sind vergleichbar. \"Gesamt\" und \"Durchschnitt p.a.\" (jährliche Wachstumsrate, CAGR)\n"
+            "  beruhen auf dem durchgehenden Verlauf mit einem Verkauf am letzten Tag. Die Jahreswerte ergeben\n"
+            "  zusammen nicht die Gesamtrendite (Steuerstundung über die Jahre, Spread des gedachten Verkaufs).")
+    else:
+        lines.append(
+            "  Die Jahreswerte sind isoliert und auf Liquidationsbasis gerechnet (Einstand am 1.1., gedachter\n"
+            "  Verkauf am Jahresende). \"Gesamt (echt)\" und \"Durchschnitt p.a. (echt)\" beruhen auf dem\n"
+            "  durchgehenden Verlauf ohne Verkauf am Ende.")
     return "\n".join(lines)
 
 
@@ -1206,11 +1281,13 @@ def capture_ratios(strategy_equity: pd.Series, benchmark_equity: pd.Series) -> d
 
 
 def format_stats_table(stats_by_strategy: dict[str, dict[str, float]]) -> str:
-    df = pd.DataFrame(stats_by_strategy).T
+    # Gesamtrendite über den Zeitraum wird nicht gezeigt: sie sagt dasselbe wie die CAGR (gleicher Zeitraum für
+    # alle Zeilen), nur als schwer lesbare große Zahl.
+    df = pd.DataFrame(stats_by_strategy).T.drop(columns=["Rendite"], errors="ignore")
     for col in ("Up-Cap", "Down-Cap"):
         if col in df.columns:
             df[col] = df[col].apply(lambda x: f"{x:.0%}" if pd.notna(x) else "n/a")
-    fmt_cols = ["Rendite", "CAGR", "Vola.", "Max DD", "Ulcer"]
+    fmt_cols = ["Rendite", "CAGR", "CAGR n.V.", "Vola.", "Max DD", "Ulcer"]
     for col in fmt_cols:
         if col in df.columns:
             df[col] = df[col].apply(lambda x: f"{x:.1%}" if pd.notna(x) else "n/a")
@@ -1255,13 +1332,18 @@ def run_single_backtest(canary_adj: pd.Series,
     returns_from_start = {label: ret.loc[ret.index >= start]
                           for label, ret in result["returns_by_position"].items()}
     spread_by_position = {"RISK": spread_for_ticker(risky_ticker)}
-    equity_after_tax, capgains_tax, vorab_tax, spread_cost = apply_taxes(
+    equity_after_tax, capgains_tax, vorab_tax, spread_cost, state = apply_taxes(
         daily_position_from_start, returns_from_start,
         tax_rate_by_position=tax_rate_by_position,
         vorabpauschale_faktor_by_position=vorabpauschale_faktor_by_position,
         spread_by_position=spread_by_position,
         cash_return=cash_net_return,
+        return_state=True,
     )
+    # Wert nach einem Verkauf am letzten Tag (Liquidation), relativ zum Startwert wie equity_after_tax.
+    liquidated_end = liquidation_value(
+        equity_after_tax.iloc[-1], state["cost_basis"].iloc[-1], daily_position_from_start.iloc[-1],
+        returns_from_start, tax_rate_by_position, spread_by_position) / equity_after_tax.iloc[0]
     equity_after_tax = equity_after_tax / equity_after_tax.iloc[0]
 
     perf = performance_stats(equity_after_tax)
@@ -1278,6 +1360,7 @@ def run_single_backtest(canary_adj: pd.Series,
         "switches": n_switches,
         "switches_per_year": switches_per_year,
         "equity_after_tax": equity_after_tax,
+        "liquidated_end": liquidated_end,
         "perf": perf,
         "sig": sig,
         "kapitalertragsteuer_kumuliert": capgains_tax.sum(),
@@ -1754,11 +1837,25 @@ def main() -> None:
     stats_labels_by_variant: dict[str, list[str]] = {}
     curves = {}
     capture_by_variant: dict[str, dict[str, float]] = {}
+    liquidated_end_by_label: dict[str, float] = {}
+
+    def _with_liquidation(perf: dict, liquidated_end: float) -> dict:
+        """Kennzahlen mit "CAGR n.V." (CAGR nach Verkauf am letzten Tag) direkt hinter "CAGR"."""
+        years = (pd.Timestamp(perf["Ende"]) - pd.Timestamp(perf["Start"])).days / 365.25
+        out = {}
+        for k, v in perf.items():
+            out[k] = v
+            if k == "CAGR":
+                out["CAGR n.V."] = liquidated_end ** (1.0 / years) - 1.0 if years > 0 else np.nan
+        return out
+
     for variant, info in RISK_TICKERS.items():
         risky_adj = risky_adj_by_ticker[variant]
         # Alle Strategien teilen denselben Start (TIP-Signalstart).
         common_start = results_by_label[variant]["hybrid"]["common_start_used"]
         bh_equity = buy_and_hold_after_tax(risky_adj, variant, start_date=common_start)
+        bh_liquidated = buy_and_hold_liquidated_end(risky_adj, variant, start_date=common_start)
+        liquidated_end_by_label[f"{info['leverage']:g}x B&H"] = bh_liquidated
 
         lev_prefix = f"{info['leverage']:g}x "
         bh_label = f"{lev_prefix}B&H"
@@ -1775,13 +1872,15 @@ def main() -> None:
             capture = capture_ratios(result["equity_after_tax"], bh_equity)
             if mode == "hybrid":
                 capture_by_variant[variant] = capture
+            liquidated_end_by_label[label] = result["liquidated_end"]
             strategy_stats_by_label[label] = {
-                **result["perf"], "Up-Cap": capture["up"], "Down-Cap": capture["down"],
+                **_with_liquidation(result["perf"], result["liquidated_end"]),
+                "Up-Cap": capture["up"], "Down-Cap": capture["down"],
                 "Wechsel": result["switches"], "Ø/Jahr": result["switches_per_year"]}
             curves[label] = result["equity_after_tax"]
             stats_labels_by_variant.setdefault(variant, []).append(label)
         strategy_stats_by_label[bh_label] = {
-            **performance_stats(bh_equity), "Up-Cap": 1.0, "Down-Cap": 1.0,
+            **_with_liquidation(performance_stats(bh_equity), bh_liquidated), "Up-Cap": 1.0, "Down-Cap": 1.0,
             "Wechsel": 0, "Ø/Jahr": 0.0}
         curves[bh_label] = bh_equity
         stats_labels_by_variant[variant].append(bh_label)
@@ -1830,14 +1929,19 @@ def main() -> None:
          f"\nBuy & Hold-Referenz:\n" + "\n".join(bh_info_lines))
 
     # --- Gesamtübersicht: je Variante (1x/2x) eine eigene Tabelle, jeweils
-    #     absteigend nach der erzielten Rendite sortiert ---
+    #     absteigend nach der CAGR (ohne Verkauf am Ende) sortiert ---
     for variant, info in RISK_TICKERS.items():
         variant_stats = {lbl: strategy_stats_by_label[lbl] for lbl in stats_labels_by_variant[variant]}
-        ordered = sorted(variant_stats, key=lambda lbl: variant_stats[lbl]["Rendite"], reverse=True)
+        ordered = sorted(variant_stats, key=lambda lbl: variant_stats[lbl]["CAGR"], reverse=True)
         emit(f"\n{info['leverage']:g}x: SMA-TIP, TIP und SMA (NDX-SMA200) vs. B&H "
-             f"(jeweils {tax_txt}, sortiert nach Rendite; "
+             f"(jeweils {tax_txt}, sortiert nach CAGR; "
              f"Wechsel = Risk-Asset <-> Defensiv/Cash):")
         emit(format_stats_table({lbl: variant_stats[lbl] for lbl in ordered}), tight=True)
+    if APPLY_CAPITAL_GAINS_TAX:
+        emit("\nCAGR und alle übrigen Kennzahlen: Depotwert ohne Verkauf am Ende (noch nicht versteuerte "
+             "Gewinne bleiben\nim Depot - Vorteil für seltenes Verkaufen, vor allem für Buy & Hold). CAGR n.V. = "
+             "CAGR nach einem Verkauf am letzten Tag\n(halber Spread, Steuer auf alle noch nicht versteuerten "
+             "Gewinne, bereits versteuerte Vorabpauschalen angerechnet).", tight=True)
 
     # --- Ab hier NUR für die primäre Variante (Referenz-Strategie "hybrid") ---
     primary_result = results_by_label[primary_ticker]["hybrid"]
@@ -1858,7 +1962,9 @@ def main() -> None:
         name=STRATEGY_NAMES["hybrid"],
         canary_year_returns=isolated_yearly_returns(**primary_result["tax_inputs"]),
         bh_year_returns=buy_and_hold_yearly_returns(
-            primary_risky_adj, primary_ticker, start_date=primary_result["common_start_used"])))
+            primary_risky_adj, primary_ticker, start_date=primary_result["common_start_used"]),
+        canary_liquidated_end=liquidated_end_by_label[primary_label + STRATEGY_NAMES["hybrid"]],
+        bh_liquidated_end=liquidated_end_by_label[primary_label + "B&H"]))
 
     # Jede Cash-Phase (Defensiv-Regime) einzeln aufgelistet
     emit(format_defensive_phase_detail_table(primary_risky_adj, primary_daily_position,
